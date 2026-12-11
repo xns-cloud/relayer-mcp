@@ -5,8 +5,7 @@
 ### Added
 
 - `start_claim` and `start_registration` take an optional `plan` input; with `plan: "twelve"` the
-  claim URL and the registration URL name the $12 plan, and both replies name the plan and its terms for
-  the user.
+  claim URL and the registration URL name the $12 plan, and both replies tell the user its price.
 
 ### Changed
 

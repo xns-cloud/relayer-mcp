@@ -5,7 +5,7 @@ const { createHttpClient } = require('../lib/httpClient');
 
 const RELAYER_UI_BASE = 'http://localhost:8888';
 const TWELVE_PLAN = 'twelve';
-const TWELVE_PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. An existing account keeps its plan. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
+const TWELVE_PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan; adding a card to a free-tier account does. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
 
 // The claim page reads the plan choice from its own URL.
 function withPlan(claimUrl, plan) {
@@ -34,7 +34,7 @@ module.exports = function registerStartClaim(server, options = {}) {
             title: 'Start claim',
             description: 'Start a claim session to link this Relayer installation to an XNS account. Returns a claim URL that the user must open in a browser to complete the claim. The claim has an expiration time. After calling this, use check_claim_status to monitor claim progress.',
             inputSchema: {
-                plan: z.enum([TWELVE_PLAN]).optional().describe('Pass "twelve" to start a new account on the $12 plan, which has no free tier. An existing account keeps its plan. Leave it out for the standard claim page.'),
+                plan: z.enum([TWELVE_PLAN]).optional().describe('Pass "twelve" to start a new account on the $12 plan, which has no free tier. It does not change an existing account\'s plan. Leave it out for the standard claim page.'),
             },
             annotations: {
                 readOnlyHint: false,

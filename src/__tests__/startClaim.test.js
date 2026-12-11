@@ -106,7 +106,7 @@ describe('start_claim', () => {
 
     describe('with the plan input', () => {
         const CLAIM_URL = 'https://console.xns.tech/claim/abc';
-        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. An existing account keeps its plan. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
+        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan; adding a card to a free-tier account does. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
 
         const answering = (status, data) => registerWithHttp({
             post: jest.fn().mockResolvedValue({ status, data }),
