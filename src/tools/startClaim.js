@@ -1,8 +1,18 @@
 'use strict';
 
+const { z } = require('zod');
 const { createHttpClient } = require('../lib/httpClient');
 
 const RELAYER_UI_BASE = 'http://localhost:8888';
+const TWELVE_PLAN = 'twelve';
+const TWELVE_PLAN_NOTE = 'The $12 plan has no free tier. If the account has no payment method, the claim page shows "Payment method required" and an "Add a payment method" button; the user adds a card, returns to the claim page and finishes there. check_claim_status polls until the claim completes, fails or its timeout runs out; its default timeout is 10 minutes, shorter than the claim, so pass timeout_ms that reaches expires_at.';
+
+// The claim page reads the plan choice from its own URL.
+function withPlan(claimUrl, plan) {
+    const url = new URL(claimUrl);
+    url.searchParams.set('plan', plan);
+    return url.toString();
+}
 
 /**
  * Tool 6: start_claim
@@ -24,7 +34,7 @@ module.exports = function registerStartClaim(server, options = {}) {
             title: 'Start claim',
             description: 'Start a claim session to link this Relayer installation to an XNS account. Returns a claim URL that the user must open in a browser to complete the claim. The claim has an expiration time. After calling this, use check_claim_status to monitor claim progress.',
             inputSchema: {
-                /* no parameters */
+                plan: z.enum([TWELVE_PLAN]).optional().describe('Pass "twelve" to start a new account on the $12 plan. Leave it out to open the claim page as before.'),
             },
             annotations: {
                 readOnlyHint: false,
@@ -32,7 +42,7 @@ module.exports = function registerStartClaim(server, options = {}) {
                 openWorldHint: true,
             },
         },
-        async () => {
+        async ({ plan }) => {
             try {
                 const { status, data } = await http.post(`${relayerUiBase}/api/v1/claim/init`, {});
 
@@ -76,6 +86,8 @@ module.exports = function registerStartClaim(server, options = {}) {
                     };
                 }
 
+                const isTwelvePlan = plan === TWELVE_PLAN;
+
                 // Success — AC-14: present claim_url + expires_at
                 return {
                     content: [{
@@ -84,8 +96,9 @@ module.exports = function registerStartClaim(server, options = {}) {
                             success: true,
                             message: `Claim session started. The user must open the following URL in a browser to complete the claim. This session expires at ${data.expires_at}.`,
                             claim_id: data.claim_id,
-                            claim_url: data.claim_url,
+                            claim_url: isTwelvePlan ? withPlan(data.claim_url, plan) : data.claim_url,
                             expires_at: data.expires_at,
+                            ...(isTwelvePlan && { plan_note: TWELVE_PLAN_NOTE }),
                             next_action: 'Use check_claim_status to monitor when the claim is completed.',
                         }, null, 2),
                     }],

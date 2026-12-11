@@ -1,5 +1,6 @@
 'use strict';
 
+const { z } = require('zod');
 const {
     DEFAULT_KEYCLOAK_URL,
     DEFAULT_REALM,
@@ -7,6 +8,8 @@ const {
     generateVerifier,
     generateChallenge,
 } = require('../lib/oidcAuth');
+
+const TWELVE_PLAN = 'twelve';
 
 /**
  * Tool 2: start_registration
@@ -29,15 +32,17 @@ module.exports = function registerStartRegistration(server, options = {}) {
         'start_registration',
         {
             title: 'Start registration',
-            description: 'Get the browser registration URL for creating a new XNS account. The user opens this URL in a browser to sign up via Keycloak — the agent never touches credentials. After signing up, use check_email_verified to poll for email verification.',
-            inputSchema: {},
+            description: 'Get the browser registration URL for creating a new XNS account. The user opens this URL in a browser to sign up via Keycloak — the agent never touches credentials. After signing up, use check_email_verified to poll for email verification. Pass plan: "twelve" to start the new account on the $12 plan.',
+            inputSchema: {
+                plan: z.enum([TWELVE_PLAN]).optional().describe('Pass "twelve" so the new account starts on the $12 plan. Leave it out to sign up as before.'),
+            },
             annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,
                 openWorldHint: false,
             },
         },
-        async () => {
+        async ({ plan }) => {
             const verifier = generateVerifier();
             const challenge = generateChallenge(verifier);
             const redirectUri = 'http://127.0.0.1:41337/callback';
@@ -50,6 +55,9 @@ module.exports = function registerStartRegistration(server, options = {}) {
                 code_challenge: challenge,
                 code_challenge_method: 'S256',
             });
+            if (plan === TWELVE_PLAN) {
+                params.append('plan', plan);
+            }
 
             const registrationUrl = `${keycloakUrl}/realms/${realm}/protocol/openid-connect/registrations?${params}`;
 

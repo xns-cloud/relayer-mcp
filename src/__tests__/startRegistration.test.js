@@ -62,11 +62,11 @@ describe('start_registration', () => {
         expect(parsed.message).toContain('check_email_verified');
     });
 
-    test('tool schema accepts no parameters', () => {
+    test('tool schema accepts only the plan', () => {
         const { readRegistration } = require('./helpers/mockRegistration');
         registerWithOptions();
         const { schema } = readRegistration(server);
-        expect(Object.keys(schema)).toHaveLength(0);
+        expect(Object.keys(schema)).toEqual(['plan']);
     });
 
     test('tool schema does not accept a password', () => {
@@ -125,5 +125,32 @@ describe('start_registration', () => {
         expect(parsed.registration_url).toContain('custom-auth.example.com');
         expect(parsed.registration_url).toContain('/realms/custom-realm/');
         expect(parsed.registration_url).toContain('client_id=custom-client');
+    });
+
+    describe('the registration URL, with a fixed code challenge', () => {
+        const URL_WITHOUT_PLAN = 'https://auth.xns.tech/auth/realms/scprime/protocol/openid-connect/registrations?client_id=relayer-native&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A41337%2Fcallback&code_challenge=CH&code_challenge_method=S256';
+
+        async function registrationUrl(args) {
+            let handler;
+            jest.isolateModules(() => {
+                jest.doMock('../lib/oidcAuth', () => ({
+                    ...jest.requireActual('../lib/oidcAuth'),
+                    generateChallenge: () => 'CH',
+                }));
+                handler = registerWithOptions();
+            });
+            const result = await handler(args);
+            return JSON.parse(result.content[0].text).registration_url;
+        }
+
+        afterEach(() => jest.dontMock('../lib/oidcAuth'));
+
+        test('plan twelve is added last and changes nothing else', async () => {
+            expect(await registrationUrl({ plan: 'twelve' })).toBe(`${URL_WITHOUT_PLAN}&plan=twelve`);
+        });
+
+        test('no plan leaves the URL as it was', async () => {
+            expect(await registrationUrl({})).toBe(URL_WITHOUT_PLAN);
+        });
     });
 });

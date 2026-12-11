@@ -229,6 +229,27 @@ describe('manage_backups rejects selections that would silently widen a restore'
     });
 });
 
+describe.each([
+    ['start_claim', '../tools/startClaim'],
+    ['start_registration', '../tools/startRegistration'],
+])('%s takes only "twelve" as its plan', (name, modulePath) => {
+    const schema = () => z.object(register(modulePath)[name].config.inputSchema);
+
+    test.each([
+        [{ plan: 'Twelve' }, false],
+        [{ plan: 'six' }, false],
+        [{ plan: '' }, false],
+        [{}, true],
+        [{ plan: 'twelve' }, true],
+    ])('%j -> accepted=%s', (input, accepted) => {
+        expect(schema().safeParse(input).success).toBe(accepted);
+    });
+
+    test('a plan left out stays out', () => {
+        expect(schema().parse({}).plan).toBeUndefined();
+    });
+});
+
 describe('numeric inputs are bounded', () => {
     test('check_relayer_health ports reject 0 and above 65535', () => {
         const shape = register('../tools/checkRelayerHealth')['check_relayer_health'].config.inputSchema;
