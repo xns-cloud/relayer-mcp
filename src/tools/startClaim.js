@@ -111,12 +111,13 @@ module.exports = function registerStartClaim(server, options = {}) {
                     }],
                 };
             } catch (err) {
+                console.error(`[start_claim] ${err.message}`);
                 return {
                     content: [{
                         type: 'text',
                         text: JSON.stringify({
                             success: false,
-                            error: `Claim initiation failed: ${err.message}`,
+                            error: 'Claim initiation failed. Run check_relayer_health to see whether the Relayer is running, then try again.',
                         }),
                     }],
                     isError: true,

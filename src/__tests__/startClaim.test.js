@@ -183,9 +183,10 @@ describe('start_claim', () => {
             expect(parsed).toEqual({ success: false, error: 'Failed to initiate claim' });
         });
 
-        test('plan twelve leaves the network-error reply as it is', async () => {
+        test('a network error reply names the next step and not the cause', async () => {
+            const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
             const handler = registerWithHttp({
-                post: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+                post: jest.fn().mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:8888')),
                 get: jest.fn(),
             });
 
@@ -193,7 +194,13 @@ describe('start_claim', () => {
             const parsed = bodyOf(result);
 
             expect(result.isError).toBe(true);
-            expect(parsed).toEqual({ success: false, error: 'Claim initiation failed: ECONNREFUSED' });
+            expect(parsed).toEqual({
+                success: false,
+                error: 'Claim initiation failed. Run check_relayer_health to see whether the Relayer is running, then try again.',
+            });
+            // The cause is logged, not sent to the client.
+            expect(logged).toHaveBeenCalledWith('[start_claim] ECONNREFUSED 127.0.0.1:8888');
+            logged.mockRestore();
         });
     });
 });
