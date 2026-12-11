@@ -1,8 +1,8 @@
 {
   "name": "@xns-cloud/relayer-mcp",
   "mcpName": "tech.xns/relayer",
-  "version": "0.14.3",
-  "description": "S3-compatible cloud object storage from XNS, set up and managed by your AI assistant.",
+  "version": "0.15.0",
+  "description": "S3-compatible cloud object storage from XNS, $12 plan, set up and managed by your AI assistant.",
   "author": "SCP Corp",
   "license": "Apache-2.0",
   "homepage": "https://xns.tech",
@@ -39,7 +39,6 @@
     "backup",
     "s3-compatible",
     "claude",
-    "zero-egress",
     "rag-infrastructure",
     "agentic-workflows",
     "agentic"

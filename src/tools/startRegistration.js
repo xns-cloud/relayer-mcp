@@ -1,5 +1,6 @@
 'use strict';
 
+const { z } = require('zod');
 const {
     DEFAULT_KEYCLOAK_URL,
     DEFAULT_REALM,
@@ -7,6 +8,9 @@ const {
     generateVerifier,
     generateChallenge,
 } = require('../lib/oidcAuth');
+
+const TWELVE_PLAN = 'twelve';
+const TWELVE_PLAN_NOTE = 'Tell the user before they open the URL: the new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier.';
 
 /**
  * Tool 2: start_registration
@@ -29,15 +33,17 @@ module.exports = function registerStartRegistration(server, options = {}) {
         'start_registration',
         {
             title: 'Start registration',
-            description: 'Get the browser registration URL for creating a new XNS account. The user opens this URL in a browser to sign up via Keycloak — the agent never touches credentials. After signing up, use check_email_verified to poll for email verification.',
-            inputSchema: {},
+            description: 'Get the browser registration URL for creating a new XNS account. The user opens this URL in a browser to sign up via Keycloak — the agent never touches credentials. After signing up, use check_email_verified to poll for email verification. Pass plan: "twelve" to start the new account on the $12 plan.',
+            inputSchema: {
+                plan: z.enum([TWELVE_PLAN]).optional().describe('Pass "twelve" so the new account starts on the $12 plan, which has no free tier. Leave it out for the standard sign-up.'),
+            },
             annotations: {
                 readOnlyHint: true,
                 destructiveHint: false,
                 openWorldHint: false,
             },
         },
-        async () => {
+        async ({ plan }) => {
             const verifier = generateVerifier();
             const challenge = generateChallenge(verifier);
             const redirectUri = 'http://127.0.0.1:41337/callback';
@@ -50,6 +56,9 @@ module.exports = function registerStartRegistration(server, options = {}) {
                 code_challenge: challenge,
                 code_challenge_method: 'S256',
             });
+            if (plan === TWELVE_PLAN) {
+                params.append('plan', plan);
+            }
 
             const registrationUrl = `${keycloakUrl}/realms/${realm}/protocol/openid-connect/registrations?${params}`;
 
@@ -59,6 +68,7 @@ module.exports = function registerStartRegistration(server, options = {}) {
                     text: JSON.stringify({
                         success: true,
                         registration_url: registrationUrl,
+                        ...(plan === TWELVE_PLAN && { plan_note: TWELVE_PLAN_NOTE }),
                         message: `Open this URL in a browser to create an XNS account. After signing up, use check_email_verified to confirm the email address was verified. Note: after completing registration, the browser may show a connection error on the final redirect page — this is expected and harmless.`,
                     }, null, 2),
                 }],

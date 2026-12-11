@@ -47,13 +47,14 @@ describe('server introduction over stdio', () => {
         replies = await talkToServer([INITIALIZE, TOOLS_LIST], 2);
     }, 20000);
 
-    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.14.3', () => {
+    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.15.0', () => {
         const { instructions } = replies[0].result;
 
         expect(instructions).toBe(INSTRUCTIONS);
         expect(instructions).toContain('cloud object storage');
-        expect(instructions).toContain('$6.00 per TB per month. $0 egress, uncapped. 30-day minimum retention, no early-delete fee.');
-        expect(instructions).toContain('Start with check_prerequisites.');
+        expect(instructions).toContain('The $12 plan: $12.00 per TB per month (1 TB = 1024 GB).');
+        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, tell them a new account starts on the $12 plan, which has no free tier. Pass plan: "twelve" to start_registration and start_claim, even when a skill\'s steps do not mention it. If the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
+        expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');
         expect(instructions).toContain('use-xns-storage');
@@ -61,7 +62,7 @@ describe('server introduction over stdio', () => {
         const install = instructions.indexOf('/plugin install xns-storage@xns-cloud');
         expect(add).toBeGreaterThanOrEqual(0);
         expect(install).toBeGreaterThan(add);
-        expect(replies[0].result.serverInfo.version).toBe('0.14.3');
+        expect(replies[0].result.serverInfo.version).toBe('0.15.0');
     });
 
     test('tools/list returns 15 tools, each with a title in plain words', () => {
@@ -72,5 +73,19 @@ describe('server introduction over stdio', () => {
             expect(typeof tool.title).toBe('string');
             expect(tool.title).not.toContain('_');
         }
+    });
+
+    test('tools/list describes start_registration with the plan to pass', () => {
+        const { description } = replies[1].result.tools.find((tool) => tool.name === 'start_registration');
+
+        expect(description).toContain('Pass plan: "twelve"');
+    });
+
+    test.each(['start_registration', 'start_claim'])('tools/list offers %s an optional plan whose only value is twelve', (name) => {
+        const { inputSchema } = replies[1].result.tools.find((tool) => tool.name === name);
+
+        expect(inputSchema.properties.plan).toMatchObject({ type: 'string', enum: ['twelve'] });
+        expect(inputSchema.properties.plan).not.toHaveProperty('default');
+        expect(inputSchema.required ?? []).not.toContain('plan');
     });
 });
