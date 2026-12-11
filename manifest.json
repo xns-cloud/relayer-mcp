@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "relayer-mcp",
   "display_name": "XNS Cloud Storage",
-  "version": "0.15.0",
-  "description": "S3-compatible cloud object storage from XNS, $12 plan, set up and managed by your AI assistant.",
-  "long_description": "XNS is S3-compatible cloud object storage. The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee. Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it. You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control. This extension gives Claude 15 tools that walk the whole lifecycle — check prerequisites, register an XNS account, install the Relayer via Docker Compose, claim it to your account, choose which hosts store your data (VPD), verify an S3 round trip, provision CLI credentials, then handle day-2 work: settings, service restarts, and configuration backups.\n\nThe server runs locally on your machine and talks to your Relayer over loopback or your private network only — connections to public addresses are refused by design. Sign-in happens in your browser against XNS's identity service; the agent never sees your password.",
+  "version": "0.16.0",
+  "description": "S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.",
+  "long_description": "XNS is S3-compatible cloud object storage with two plans. The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. 30-day minimum retention, no early-delete fee. The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee. Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it. Choose the $6 plan for backups, archives and trying XNS out. Choose the $12 plan for data you read often, such as AI agents and RAG. You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control. This extension gives Claude 15 tools that walk the whole lifecycle — check prerequisites, register an XNS account, install the Relayer via Docker Compose, claim it to your account, choose which hosts store your data (VPD), verify an S3 round trip, provision CLI credentials, then handle day-2 work: settings, service restarts, and configuration backups.\n\nThe server runs locally on your machine and talks to your Relayer over loopback or your private network only — connections to public addresses are refused by design. Sign-in happens in your browser against XNS's identity service; the agent never sees your password.",
   "author": {
     "name": "SCP Corp",
     "url": "https://xns.tech"
@@ -45,7 +45,7 @@
     },
     {
       "name": "start_registration",
-      "description": "Get the browser URL for creating an XNS account, optionally on the $12 plan."
+      "description": "Get the browser URL for creating an XNS account on the $6 or the $12 plan."
     },
     {
       "name": "check_email_verified",
@@ -61,7 +61,7 @@
     },
     {
       "name": "start_claim",
-      "description": "Begin linking this Relayer installation to an XNS account, optionally on the $12 plan."
+      "description": "Begin linking this Relayer installation to an XNS account on the $6 or the $12 plan."
     },
     {
       "name": "check_claim_status",

@@ -106,7 +106,8 @@ describe('start_claim', () => {
 
     describe('with the plan input', () => {
         const CLAIM_URL = 'https://console.xns.tech/claim/abc';
-        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan; adding a card to a free-tier account does. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
+        const CARD_NOTE = 'Adding a card to a free-tier account changes its plan, so tell the user that before they add one. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
+        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan. ' + CARD_NOTE;
 
         const answering = (status, data) => registerWithHttp({
             post: jest.fn().mockResolvedValue({ status, data }),
@@ -123,11 +124,22 @@ describe('start_claim', () => {
             expect(parsed.plan_note).toBe(PLAN_NOTE);
         });
 
-        test('no plan returns the bare claim URL and no payment note', async () => {
+        test('plan six returns the bare claim URL and names the $6 plan', async () => {
+            const parsed = bodyOf(await claimAt(CLAIM_URL)({ plan: 'six' }));
+
+            expect(parsed.claim_url).toBe(CLAIM_URL);
+            expect(parsed.plan_note).toContain('the $6 plan, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
+            expect(parsed.plan_note).toContain(CARD_NOTE);
+        });
+
+        test('no plan returns the bare claim URL and tells the assistant to ask', async () => {
             const parsed = bodyOf(await claimAt(CLAIM_URL)({}));
 
             expect(parsed.claim_url).toBe(CLAIM_URL);
-            expect(parsed).not.toHaveProperty('plan_note');
+            expect(parsed.plan_note).toContain('No plan was passed');
+            expect(parsed.plan_note).toContain('explain the $6 plan and the $12 plan and ask which one they want');
+            expect(parsed.plan_note).toContain('An existing account keeps its plan: give the user the URL.');
+            expect(parsed.plan_note).toContain(CARD_NOTE);
         });
 
         test('plan twelve joins a query the claim URL already has', async () => {
@@ -136,8 +148,14 @@ describe('start_claim', () => {
             expect(parsed.claim_url).toBe('https://console.xns.tech/claim/abc?x=1&plan=twelve');
         });
 
-        test('plan twelve on a claim URL that does not parse is an error with no URL', async () => {
-            const result = await claimAt('not a url')({ plan: 'twelve' });
+        test.each([
+            ['plan twelve', 'not a url', { plan: 'twelve' }],
+            ['plan twelve', undefined, { plan: 'twelve' }],
+            ['plan six', 'not a url', { plan: 'six' }],
+            ['plan six', undefined, { plan: 'six' }],
+            ['no plan', undefined, {}],
+        ])('%s with the claim URL %s is an error with no URL', async (_name, claimUrl, args) => {
+            const result = await claimAt(claimUrl)(args);
             const parsed = bodyOf(result);
 
             expect(parsed.success).toBe(false);
@@ -165,9 +183,10 @@ describe('start_claim', () => {
             expect(parsed).toEqual({ success: false, error: 'Failed to initiate claim' });
         });
 
-        test('plan twelve leaves the network-error reply as it is', async () => {
+        test('a network error reply names the next step and not the cause', async () => {
+            const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
             const handler = registerWithHttp({
-                post: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+                post: jest.fn().mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:8888')),
                 get: jest.fn(),
             });
 
@@ -175,7 +194,13 @@ describe('start_claim', () => {
             const parsed = bodyOf(result);
 
             expect(result.isError).toBe(true);
-            expect(parsed).toEqual({ success: false, error: 'Claim initiation failed: ECONNREFUSED' });
+            expect(parsed).toEqual({
+                success: false,
+                error: 'Claim initiation failed. Run check_relayer_health to see whether the Relayer is running, then try again.',
+            });
+            // The cause is logged, not sent to the client.
+            expect(logged).toHaveBeenCalledWith('[start_claim] ECONNREFUSED 127.0.0.1:8888');
+            logged.mockRestore();
         });
     });
 });

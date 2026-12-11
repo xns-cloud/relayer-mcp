@@ -18,10 +18,12 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
 const readJson = (file) => JSON.parse(read(file));
 
-const ONE_LINE = 'S3-compatible cloud object storage from XNS, $12 plan, set up and managed by your AI assistant.';
+const ONE_LINE = 'S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.';
 const PRICE_LINE = 'The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee.';
+const SIX_LINE = 'The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. 30-day minimum retention, no early-delete fee.';
+const CHOICE = 'Choose the $6 plan for backups, archives and trying XNS out. Choose the $12 plan for data you read often, such as AI agents and RAG.';
 const FAIR_USE = "Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.";
-const OPENING = `XNS is S3-compatible cloud object storage. ${PRICE_LINE} ${FAIR_USE} You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.`;
+const OPENING = `XNS is S3-compatible cloud object storage with two plans. ${SIX_LINE} ${PRICE_LINE} ${FAIR_USE} ${CHOICE} You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.`;
 const DESCRIPTION_LIMIT = 100; // the MCP registry refuses a longer one
 const PLUGIN_ADD = '/plugin marketplace add xns-cloud/xns-storage-plugin';
 const PLUGIN_INSTALL = '/plugin install xns-storage@xns-cloud';
@@ -50,14 +52,14 @@ function repoFiles() {
 }
 
 describe('product words', () => {
-    test('the top changelog entry is the version package.json carries, 0.15.0', () => {
+    test('the top changelog entry is the version package.json carries, 0.16.0', () => {
         const pkg = readJson('package.json');
         const top = read('CHANGELOG.md').split('\n').find((l) => l.startsWith('## ['));
         const match = /^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$/.exec(top);
 
         expect(match).not.toBeNull();
         expect(match[1]).toBe(pkg.version);
-        expect(pkg.version).toBe('0.15.0');
+        expect(pkg.version).toBe('0.16.0');
     });
 
     test('the server instructions end on the plugin being optional and pin no package version', () => {
@@ -100,7 +102,7 @@ describe('product words', () => {
         expect(readJson('package.json').keywords).toEqual(expect.arrayContaining(['relayer', 'mcp', 'xns', 'onboarding']));
     });
 
-    test('the README, the bundle and the instructions each state the $12 price line once, then the fair-use sentence', () => {
+    test('the README, the bundle and the instructions each state each plan\'s price line once, the fair-use sentence and which plan suits whom', () => {
         const texts = {
             'README.md': read('README.md'),
             'manifest.json long_description': readJson('manifest.json').long_description,
@@ -112,9 +114,11 @@ describe('product words', () => {
                 where,
                 priceLines: count(text, PRICE_LINE),
                 withFairUse: count(text, `${PRICE_LINE} ${FAIR_USE}`),
-                oldPrice: count(text, '$6.00'),
+                sixLines: count(text, SIX_LINE),
+                sixPrices: count(text, '$6.00'),
+                choice: count(text, CHOICE),
                 zeroEgress: count(text, '$0 egress'),
-            }).toEqual({ where, priceLines: 1, withFairUse: 1, oldPrice: 0, zeroEgress: 0 });
+            }).toEqual({ where, priceLines: 1, withFairUse: 1, sixLines: 1, sixPrices: 1, choice: 1, zeroEgress: 0 });
         }
     });
 

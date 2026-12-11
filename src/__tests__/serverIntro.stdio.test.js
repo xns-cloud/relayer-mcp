@@ -47,13 +47,14 @@ describe('server introduction over stdio', () => {
         replies = await talkToServer([INITIALIZE, TOOLS_LIST], 2);
     }, 20000);
 
-    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.15.0', () => {
+    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.16.0', () => {
         const { instructions } = replies[0].result;
 
         expect(instructions).toBe(INSTRUCTIONS);
         expect(instructions).toContain('cloud object storage');
+        expect(instructions).toContain('The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts.');
         expect(instructions).toContain('The $12 plan: $12.00 per TB per month (1 TB = 1024 GB).');
-        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, tell them a new account starts on the $12 plan, which has no free tier. Pass plan: "twelve" to start_registration and start_claim, even when a skill\'s steps do not mention it. If the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
+        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, explain both plans and ask which one they want, unless they have already said; do not choose for them. Pass their answer, plan: "six" or plan: "twelve", to both start_registration and start_claim, even when a skill\'s steps do not mention it. The $12 plan has no free tier: if the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');
@@ -62,7 +63,7 @@ describe('server introduction over stdio', () => {
         const install = instructions.indexOf('/plugin install xns-storage@xns-cloud');
         expect(add).toBeGreaterThanOrEqual(0);
         expect(install).toBeGreaterThan(add);
-        expect(replies[0].result.serverInfo.version).toBe('0.15.0');
+        expect(replies[0].result.serverInfo.version).toBe('0.16.0');
     });
 
     test('tools/list returns 15 tools, each with a title in plain words', () => {
@@ -75,17 +76,18 @@ describe('server introduction over stdio', () => {
         }
     });
 
-    test('tools/list describes start_registration with the plan to pass', () => {
+    test('tools/list tells the assistant to ask which plan before start_registration', () => {
         const { description } = replies[1].result.tools.find((tool) => tool.name === 'start_registration');
 
-        expect(description).toContain('Pass plan: "twelve"');
+        expect(description).toContain('ask the user which one they want, then pass plan: "six" or plan: "twelve"');
     });
 
-    test.each(['start_registration', 'start_claim'])('tools/list offers %s an optional plan whose only value is twelve', (name) => {
+    test.each(['start_registration', 'start_claim'])('tools/list offers %s an optional plan, six or twelve', (name) => {
         const { inputSchema } = replies[1].result.tools.find((tool) => tool.name === name);
 
-        expect(inputSchema.properties.plan).toMatchObject({ type: 'string', enum: ['twelve'] });
+        expect(inputSchema.properties.plan).toMatchObject({ type: 'string', enum: ['six', 'twelve'] });
         expect(inputSchema.properties.plan).not.toHaveProperty('default');
+        expect(inputSchema.properties.plan.description).toContain('ask, do not choose for them');
         expect(inputSchema.required ?? []).not.toContain('plan');
     });
 });

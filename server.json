@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "tech.xns/relayer",
-  "description": "S3-compatible cloud object storage from XNS, $12 plan, set up and managed by your AI assistant.",
+  "description": "S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.",
   "websiteUrl": "https://xns.tech",
   "repository": {
     "url": "https://gitlab.com/scpcorp/relayer-mcp",
     "source": "gitlab"
   },
-  "version": "0.15.0",
+  "version": "0.16.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@xns-cloud/relayer-mcp",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "transport": {
         "type": "stdio"
       }

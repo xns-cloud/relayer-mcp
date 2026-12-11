@@ -232,14 +232,15 @@ describe('manage_backups rejects selections that would silently widen a restore'
 describe.each([
     ['start_claim', '../tools/startClaim'],
     ['start_registration', '../tools/startRegistration'],
-])('%s takes only "twelve" as its plan', (name, modulePath) => {
+])('%s takes only "six" or "twelve" as its plan', (name, modulePath) => {
     const schema = () => z.object(register(modulePath)[name].config.inputSchema);
 
     test.each([
         [{ plan: 'Twelve' }, false],
-        [{ plan: 'six' }, false],
+        [{ plan: 'Six' }, false],
         [{ plan: '' }, false],
         [{}, true],
+        [{ plan: 'six' }, true],
         [{ plan: 'twelve' }, true],
     ])('%j -> accepted=%s', (input, accepted) => {
         expect(schema().safeParse(input).success).toBe(accepted);
