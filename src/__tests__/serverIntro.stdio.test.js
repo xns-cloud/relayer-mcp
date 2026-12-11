@@ -53,7 +53,7 @@ describe('server introduction over stdio', () => {
         expect(instructions).toBe(INSTRUCTIONS);
         expect(instructions).toContain('cloud object storage');
         expect(instructions).toContain('The $12 plan: $12.00 per TB per month (1 TB = 1024 GB).');
-        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, tell them a new account starts on the $12 plan, which has no free tier. Pass plan: "twelve" to start_registration and start_claim, even when a skill\'s steps do not mention it. If the claim page shows "Payment method required", the user adds a card, then returns to the claim page.');
+        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, tell them a new account starts on the $12 plan, which has no free tier. Pass plan: "twelve" to start_registration and start_claim, even when a skill\'s steps do not mention it. If the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');
