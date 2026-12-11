@@ -148,8 +148,14 @@ describe('start_claim', () => {
             expect(parsed.claim_url).toBe('https://console.xns.tech/claim/abc?x=1&plan=twelve');
         });
 
-        test('plan twelve on a claim URL that does not parse is an error with no URL', async () => {
-            const result = await claimAt('not a url')({ plan: 'twelve' });
+        test.each([
+            ['plan twelve', 'not a url', { plan: 'twelve' }],
+            ['plan twelve', undefined, { plan: 'twelve' }],
+            ['plan six', 'not a url', { plan: 'six' }],
+            ['plan six', undefined, { plan: 'six' }],
+            ['no plan', undefined, {}],
+        ])('%s with the claim URL %s is an error with no URL', async (_name, claimUrl, args) => {
+            const result = await claimAt(claimUrl)(args);
             const parsed = bodyOf(result);
 
             expect(parsed.success).toBe(false);
