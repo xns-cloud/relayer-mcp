@@ -5,8 +5,8 @@
 ### Added
 
 - `start_claim` and `start_registration` take an optional `plan` input; with `plan: "twelve"` the
-  claim URL and the registration URL name the $12 plan, and the claim reply notes that the plan
-  needs a payment method.
+  claim URL and the registration URL name the $12 plan, and both replies name the plan and its terms for
+  the user.
 
 ### Changed
 

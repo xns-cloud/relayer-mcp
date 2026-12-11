@@ -73,6 +73,23 @@ describe('start_claim', () => {
         expect(result.isError).toBe(true);
     });
 
+    test.each([404, 429])('%i with no plan → error result and no claim_url', async (status) => {
+        const handler = registerWithHttp({
+            post: jest.fn().mockResolvedValue({
+                status,
+                data: { claim_url: 'https://console.xns.tech/claim/abc' },
+            }),
+            get: jest.fn(),
+        });
+
+        const result = await handler({});
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(false);
+        expect(result.isError).toBe(true);
+        expect(parsed).not.toHaveProperty('claim_url');
+    });
+
     // Network error
     test('network error → error result', async () => {
         const handler = registerWithHttp({
@@ -89,7 +106,7 @@ describe('start_claim', () => {
 
     describe('with the plan input', () => {
         const CLAIM_URL = 'https://console.xns.tech/claim/abc';
-        const PLAN_NOTE = 'The $12 plan has no free tier. If the account has no payment method, the claim page shows "Payment method required" and an "Add a payment method" button; the user adds a card, returns to the claim page and finishes there. check_claim_status polls until the claim completes, fails or its timeout runs out; its default timeout is 10 minutes, shorter than the claim, so pass timeout_ms that reaches expires_at.';
+        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. An existing account keeps its plan. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
 
         const answering = (status, data) => registerWithHttp({
             post: jest.fn().mockResolvedValue({ status, data }),

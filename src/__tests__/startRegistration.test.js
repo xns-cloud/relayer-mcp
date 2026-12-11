@@ -153,4 +153,21 @@ describe('start_registration', () => {
             expect(await registrationUrl({})).toBe(URL_WITHOUT_PLAN);
         });
     });
+
+    describe('the plan note', () => {
+        const PLAN_NOTE = 'Tell the user before they open the URL: the new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier.';
+
+        async function replyFor(args) {
+            const result = await registerWithOptions()(args);
+            return JSON.parse(result.content[0].text);
+        }
+
+        test('plan twelve adds the plan note to the reply', async () => {
+            expect((await replyFor({ plan: 'twelve' })).plan_note).toBe(PLAN_NOTE);
+        });
+
+        test('no plan leaves the plan note out', async () => {
+            expect(await replyFor({})).not.toHaveProperty('plan_note');
+        });
+    });
 });

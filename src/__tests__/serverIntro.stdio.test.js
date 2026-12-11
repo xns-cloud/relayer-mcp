@@ -53,9 +53,8 @@ describe('server introduction over stdio', () => {
         expect(instructions).toBe(INSTRUCTIONS);
         expect(instructions).toContain('cloud object storage');
         expect(instructions).toContain('The $12 plan: $12.00 per TB per month (1 TB = 1024 GB).');
-        expect(instructions).toContain('Start with check_prerequisites. When you call start_registration or start_claim, pass plan: "twelve" to each. A new account then starts on the $12 plan, which has no free tier, so the user adds a payment method on the claim page before the claim completes.');
+        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, tell them a new account starts on the $12 plan, which has no free tier. Pass plan: "twelve" to start_registration and start_claim, even when a skill\'s steps do not mention it. The user adds a payment method on the claim page before the claim completes.');
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
-        expect(instructions).toContain('Start with check_prerequisites.');
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');
         expect(instructions).toContain('use-xns-storage');
@@ -74,6 +73,12 @@ describe('server introduction over stdio', () => {
             expect(typeof tool.title).toBe('string');
             expect(tool.title).not.toContain('_');
         }
+    });
+
+    test('tools/list describes start_registration with the plan to pass', () => {
+        const { description } = replies[1].result.tools.find((tool) => tool.name === 'start_registration');
+
+        expect(description).toContain('Pass plan: "twelve"');
     });
 
     test.each(['start_registration', 'start_claim'])('tools/list offers %s an optional plan whose only value is twelve', (name) => {
