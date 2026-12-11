@@ -14,6 +14,11 @@
   what each is for, and tell the assistant to ask which one the user wants. Version 0.15.0 told it
   to put every new account on the $12 plan.
 
+### Fixed
+
+- `start_claim` fails when the claim link is missing or unreadable, instead of reporting success.
+- `start_claim` logs a failed request's error text instead of putting it in the reply.
+
 ## [0.15.0] — 2026-12-10
 
 ### Added
