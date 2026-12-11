@@ -18,9 +18,11 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
 const readJson = (file) => JSON.parse(read(file));
 
-const ONE_LINE = 'S3-compatible cloud object storage from XNS, set up and managed by your AI assistant.';
-const OPENING = 'XNS is S3-compatible cloud object storage. $6.00 per TB per month. $0 egress, uncapped. 30-day minimum retention, no early-delete fee. You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.';
-const PRICE_LINE = '$6.00 per TB per month. $0 egress, uncapped. 30-day minimum retention, no early-delete fee.';
+const ONE_LINE = 'S3-compatible cloud object storage from XNS, $12 plan, set up and managed by your AI assistant.';
+const PRICE_LINE = 'The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee.';
+const FAIR_USE = "Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.";
+const OPENING = `XNS is S3-compatible cloud object storage. ${PRICE_LINE} ${FAIR_USE} You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.`;
+const DESCRIPTION_LIMIT = 100; // the MCP registry refuses a longer one
 const PLUGIN_ADD = '/plugin marketplace add xns-cloud/xns-storage-plugin';
 const PLUGIN_INSTALL = '/plugin install xns-storage@xns-cloud';
 const CONNECTOR_INSTALL = '/plugin install xns-relayer@xns-cloud';
@@ -48,14 +50,14 @@ function repoFiles() {
 }
 
 describe('product words', () => {
-    test('the top changelog entry is the version package.json carries, 0.14.3', () => {
+    test('the top changelog entry is the version package.json carries, 0.15.0', () => {
         const pkg = readJson('package.json');
         const top = read('CHANGELOG.md').split('\n').find((l) => l.startsWith('## ['));
         const match = /^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$/.exec(top);
 
         expect(match).not.toBeNull();
         expect(match[1]).toBe(pkg.version);
-        expect(pkg.version).toBe('0.14.3');
+        expect(pkg.version).toBe('0.15.0');
     });
 
     test('the server instructions end on the plugin being optional and pin no package version', () => {
@@ -63,13 +65,14 @@ describe('product words', () => {
         expect(INSTRUCTIONS).not.toMatch(/@xns-cloud\/relayer-mcp@\d/);
     });
 
-    test('package.json, server.json and manifest.json carry the same one-line description', () => {
+    test('package.json, server.json, manifest.json and the README opening carry the same one-line description', () => {
         const descriptions = [readJson('package.json').description, readJson('server.json').description, readJson('manifest.json').description];
 
         for (const d of descriptions) {
             expect(d).toBe(ONE_LINE);
-            expect(d).toHaveLength(85);
+            expect(d.length).toBeLessThanOrEqual(DESCRIPTION_LIMIT);
         }
+        expect(read('README.md').split('\n')[6].startsWith(`${ONE_LINE} `)).toBe(true);
     });
 
     test('the bundle is named XNS Cloud Storage and its long description opens with what XNS is and costs', () => {
@@ -97,7 +100,7 @@ describe('product words', () => {
         expect(readJson('package.json').keywords).toEqual(expect.arrayContaining(['relayer', 'mcp', 'xns', 'onboarding']));
     });
 
-    test('wherever "$0 egress" appears, it is inside the whole price line', () => {
+    test('the README, the bundle and the instructions each state the $12 price line once, then the fair-use sentence', () => {
         const texts = {
             'README.md': read('README.md'),
             'manifest.json long_description': readJson('manifest.json').long_description,
@@ -105,9 +108,13 @@ describe('product words', () => {
         };
 
         for (const [where, text] of Object.entries(texts)) {
-            const priceLines = count(text, PRICE_LINE);
-            expect({ where, egress: count(text, '$0 egress') }).toEqual({ where, egress: priceLines });
-            expect(priceLines).toBeGreaterThanOrEqual(1);
+            expect({
+                where,
+                priceLines: count(text, PRICE_LINE),
+                withFairUse: count(text, `${PRICE_LINE} ${FAIR_USE}`),
+                oldPrice: count(text, '$6.00'),
+                zeroEgress: count(text, '$0 egress'),
+            }).toEqual({ where, priceLines: 1, withFairUse: 1, oldPrice: 0, zeroEgress: 0 });
         }
     });
 

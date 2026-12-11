@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0] — 2026-12-10
+
+### Added
+
+- `start_claim` and `start_registration` take an optional `plan` input; with `plan: "twelve"` the
+  claim URL and the registration URL name the $12 plan, and the claim reply notes that the plan
+  needs a payment method.
+
+### Changed
+
+- Descriptions, README, manifest and server instructions name the $12 plan and its terms; the
+  `zero-egress` keyword is removed.
+
 ## [0.14.3] — 2026-11-23
 
 This release also carries the changes of 0.14.0, 0.14.1 and 0.14.2 below, none of which reached

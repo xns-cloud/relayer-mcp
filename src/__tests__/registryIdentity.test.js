@@ -51,9 +51,14 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
         expect(serverJson.packages[0].registryType).toBe('npm');
     });
 
-    // Three copies of the version exist. A release that bumps one and not the
+    // Several copies of the version exist. A release that bumps one and not the
     // others publishes a registry entry pointing at a tarball that doesn't exist.
-    test('version is identical in package.json, server.json, and packages[0]', () => {
+    test('version is identical in package.json, package-lock.json, server.json, packages[0] and manifest.json', () => {
+        const lock = readJson('package-lock.json');
+
+        expect(lock.version).toBe(pkg.version);
+        expect(lock.packages[''].version).toBe(pkg.version);
+        expect(readJson('manifest.json').version).toBe(pkg.version);
         expect(serverJson.version).toBe(pkg.version);
         expect(serverJson.packages[0].version).toBe(pkg.version);
         expect(pkg.version).toMatch(/^\d+\.\d+\.\d+/);
@@ -100,11 +105,11 @@ describe('E-B1 keyword contract (AC1a)', () => {
         }
     });
 
-    // E-A2 AC7: four agentic-discoverability keywords pinned.
-    test('keywords include the E-A2 agentic-discoverability additions', () => {
-        for (const kw of ['zero-egress', 'rag-infrastructure', 'agentic-workflows', 'agentic']) {
+    test('keywords include the agentic search terms and no longer claim zero egress', () => {
+        for (const kw of ['rag-infrastructure', 'agentic-workflows', 'agentic']) {
             expect(pkg.keywords).toContain(kw);
         }
+        expect(pkg.keywords).not.toContain('zero-egress');
     });
 });
 
