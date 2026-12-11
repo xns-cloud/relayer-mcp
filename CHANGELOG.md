@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.16.0] — 2026-12-11
+
+### Added
+
+- `start_registration` and `start_claim` accept `plan: "six"` for the $6 plan beside
+  `plan: "twelve"`. Every successful reply now says which plan a new account starts on, and a call
+  with no plan tells the assistant to ask the user.
+
+### Changed
+
+- Descriptions, README, manifest and server instructions name both the $6 and the $12 plan, say
+  what each is for, and tell the assistant to ask which one the user wants. Version 0.15.0 told it
+  to put every new account on the $12 plan.
+
 ## [0.15.0] — 2026-12-10
 
 ### Added

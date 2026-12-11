@@ -149,6 +149,10 @@ describe('start_registration', () => {
             expect(await registrationUrl({ plan: 'twelve' })).toBe(`${URL_WITHOUT_PLAN}&plan=twelve`);
         });
 
+        test('plan six leaves the URL as it was', async () => {
+            expect(await registrationUrl({ plan: 'six' })).toBe(URL_WITHOUT_PLAN);
+        });
+
         test('no plan leaves the URL as it was', async () => {
             expect(await registrationUrl({})).toBe(URL_WITHOUT_PLAN);
         });
@@ -166,8 +170,16 @@ describe('start_registration', () => {
             expect((await replyFor({ plan: 'twelve' })).plan_note).toBe(PLAN_NOTE);
         });
 
-        test('no plan leaves the plan note out', async () => {
-            expect(await replyFor({})).not.toHaveProperty('plan_note');
+        test('plan six says the account starts on the $6 plan with its free tier', async () => {
+            const { plan_note: note } = await replyFor({ plan: 'six' });
+            expect(note).toContain('the $6 plan, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
+            expect(note).not.toContain('$12');
+        });
+
+        test('no plan tells the assistant to ask, naming both plans', async () => {
+            const { plan_note: note } = await replyFor({});
+            expect(note).toContain('No plan was passed');
+            expect(note).toContain('explain the $6 plan and the $12 plan and ask which one they want');
         });
     });
 });
