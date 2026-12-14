@@ -20,6 +20,12 @@
 #      (Masked + Protected). See PUBLISHING.md for how to derive its value.
 # The publish job requires GitLab.com hosted runners to be enabled for the project
 # (self-hosted runners are not yet supported by npm trusted publishing).
+# Hosted runners are kept OFF between releases. Release steps:
+#   1. Turn them on:  Settings → CI/CD → Runners → "Enable instance runners for this project"
+#      (API: PUT projects/:id shared_runners_enabled=true).
+#   2. Push the vX.Y.Z tag from an account that has passed GitLab identity verification;
+#      while hosted runners are on, pipelines from unverified accounts are refused.
+#   3. When the tag pipeline finishes, turn them off again (shared_runners_enabled=false).
 #
 # The MCP Registry has no OIDC path for domain namespaces — `tech.xns` is a
 # reverse-DNS name, so it authenticates by signing a challenge with the private
