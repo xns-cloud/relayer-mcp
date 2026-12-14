@@ -422,6 +422,45 @@ describe('put_object', () => {
         input.Body.destroy();
     });
 
+    describe('the read stream', () => {
+        const writeFile = () => {
+            const file = path.join(home, 'data.txt');
+            fs.writeFileSync(file, 'abc');
+            return file;
+        };
+
+        test('is destroyed when the upload succeeds', async () => {
+            let stream;
+            const s3Client = mockS3({ PutObjectCommand: ({ Body }) => { stream = Body; return { ETag: '"e"' }; } });
+            await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: writeFile() });
+            expect(stream.destroyed).toBe(true);
+        });
+
+        test('is destroyed when the upload fails', async () => {
+            let stream;
+            const s3Client = mockS3({ PutObjectCommand: ({ Body }) => { stream = Body; throw s3Error('AccessDenied', 403, 'denied'); } });
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: writeFile() });
+            expect(reply.success).toBe(false);
+            expect(stream.destroyed).toBe(true);
+        });
+
+        test('has an error listener before the request is sent', async () => {
+            let listeners = 0;
+            const s3Client = mockS3({ PutObjectCommand: ({ Body }) => { listeners = Body.listenerCount('error'); return { ETag: '"e"' }; } });
+            await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: writeFile() });
+            expect(listeners).toBeGreaterThan(0);
+        });
+
+        test('a read error becomes a tool error and nothing is reported as uploaded', async () => {
+            const s3Client = mockS3({ PutObjectCommand: ({ Body }) => {
+                Body.emit('error', Object.assign(new Error('EIO: read failed'), { code: 'EIO' }));
+                return { ETag: '"e"' };
+            } });
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: writeFile() });
+            expect(reply).toEqual({ success: false, error: 'put_object could not read the file (EIO), so nothing was uploaded.' });
+        });
+    });
+
     describe('a file swapped after it was validated', () => {
         afterEach(() => { jest.restoreAllMocks(); });
 

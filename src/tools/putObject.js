@@ -63,6 +63,10 @@ function resolveUploadFile(filePath, homeDir) {
     return { real, size: stat.size, dev: stat.dev, ino: stat.ino };
 }
 
+function streamReadFailure(err) {
+    return refusal(`put_object could not read the file${err && err.code ? ` (${err.code})` : ''}, so nothing was uploaded.`);
+}
+
 /**
  * Open the validated file once and check that the descriptor is the file that was
  * validated. The path is only a name: between the checks above and the open it could be
@@ -116,6 +120,8 @@ module.exports = function registerPutObject(server, options = {}) {
             },
         },
         async ({ bucket, key, content, file_path, content_type }) => {
+            let body;
+            let streamError = null;
             try {
                 const hasContent = content !== undefined;
                 const hasFile = file_path !== undefined;
@@ -123,7 +129,6 @@ module.exports = function registerPutObject(server, options = {}) {
                     return jsonResult({ success: false, error: 'Give exactly one of content or file_path.' });
                 }
 
-                let body;
                 let size;
                 if (hasContent) {
                     size = Buffer.byteLength(content, 'utf8');
@@ -138,6 +143,8 @@ module.exports = function registerPutObject(server, options = {}) {
                     const opened = openValidatedFile(file);
                     size = opened.size;
                     body = fs.createReadStream(null, { fd: opened.fd, autoClose: true });
+                    // Listen from the start: an error with no listener would crash the process.
+                    body.on('error', (err) => { streamError = err; });
                 }
 
                 const { client } = session.resolve();
@@ -148,9 +155,14 @@ module.exports = function registerPutObject(server, options = {}) {
                     ContentLength: size,
                     ContentType: content_type,
                 }));
+                if (streamError) throw streamReadFailure(streamError);
                 return jsonResult({ success: true, bucket, key, size, etag: resp?.ETag || null });
             } catch (err) {
+                if (streamError && !err.userSafe) return failureResult('put_object', streamReadFailure(streamError));
                 return failureResult('put_object', err);
+            } finally {
+                // Close the descriptor on every path, including a failed or abandoned send.
+                if (body && typeof body.destroy === 'function') body.destroy();
             }
         }
     );
