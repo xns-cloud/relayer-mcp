@@ -8,11 +8,11 @@ const { isDeepStrictEqual } = require('util');
 const { z } = require('zod');
 const { createHttpClient } = require('../lib/httpClient');
 const { createTokenManager } = require('../lib/ensureToken');
-const { NO_REDIRECT_TOKEN_CONFIG } = require('../lib/hostAllowlist');
+const { NO_REDIRECT_TOKEN_CONFIG, validateConfiguredRelayerUrl } = require('../lib/hostAllowlist');
+const { readCredentials } = require('../lib/xnsCredentials');
+const { DEFAULT_RELAYER_URL } = require('../lib/relayerConfig');
 
-const DEFAULT_UI_PORT = 8888;
 const DEFAULT_S3_PORT = 9000;
-const RELAYER_UI_BASE = `http://localhost:${DEFAULT_UI_PORT}`;
 
 // The Relayer user, its policy, and the profile used when `default` already holds keys.
 const CLI_NAME = 'xns-cli';
@@ -68,26 +68,6 @@ const NO_POLICY_ERROR = 'The Relayer did not give the new user xns-cli its permi
 const USER_LEFT_ERROR = 'The Relayer created the user xns-cli but did not give it its permissions, and that user could not be deleted. Nothing was saved to ~/.xns/credentials. See the server log for detail. Ask the user to delete the user xns-cli in the Relayer UI, then call setup_cli_credentials again.';
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-/**
- * Read the credentials file the xns CLI uses. Absent file: an empty set. A file that is
- * there but is not one the CLI would load throws CREDS_UNREADABLE, because writing over
- * it would drop keys a Relayer shows only once.
- */
-function readCredentials(credsPath) {
-    let creds;
-    try {
-        creds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
-    } catch (err) {
-        if (err.code === 'ENOENT') return { version: 1, profiles: {} };
-        // JSON.parse quotes the text it failed on, which may be a key: never pass it on.
-        throw Object.assign(new Error(`credentials file unreadable (${err.code || 'not JSON'})`), { code: 'CREDS_UNREADABLE' });
-    }
-    if (!isPlainObject(creds) || creds.version !== 1 || !isPlainObject(creds.profiles)) {
-        throw Object.assign(new Error('credentials file is not XNS version 1'), { code: 'CREDS_UNREADABLE' });
-    }
-    return creds;
-}
 
 /**
  * DECISION: a profile that holds a secret key is never replaced, `default` included. The
@@ -184,7 +164,8 @@ async function deleteCliUser(http, mcBase, config) {
  */
 module.exports = function registerSetupCliCredentials(server, options = {}) {
     const http = options.httpClient || createHttpClient(options);
-    const relayerUiBase = (options.relayerUiBase || RELAYER_UI_BASE).replace(/\/+$/, '');
+    const relayerUiBase = (options.relayerUiBase || DEFAULT_RELAYER_URL).replace(/\/+$/, '');
+    const configuredS3Endpoint = options.s3Endpoint ? options.s3Endpoint.replace(/\/+$/, '') : undefined;
     const tokenMgr = createTokenManager(options);
 
     server.registerTool(
@@ -194,8 +175,8 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
             description: 'Provision S3 IAM credentials for the XNS CLI. Creates an IAM user in the Relayer that can read, write and delete in every bucket, and saves its keys in ~/.xns/credentials, where `xns ls` and the other S3 verbs read them. Profiles in that file that hold keys are kept: if its default profile is one of them, the new keys go in a new profile, and the reply names it and the command that uses it. Call once after check_claim_status reaches STATE_3.',
             inputSchema: {
                 installation_id: z.string().optional().default('').describe('Installation ID from check_claim_status STATE_3 result — used as cost_center_id in credentials'),
-                ui_port: z.number().int().min(1).max(65535).optional().default(DEFAULT_UI_PORT).describe('Relayer UI port, if install_relayer was run with a ui_port other than 8888. Only the port is chosen; the host is always this machine.'),
-                s3_port: z.number().int().min(1).max(65535).optional().default(DEFAULT_S3_PORT).describe('Relayer S3 port, if install_relayer was run with an s3_port other than 9000. It is the port written into the saved S3 endpoint.'),
+                ui_port: z.number().int().min(1).max(65535).optional().describe('Relayer UI port, to replace the port of the configured Relayer URL (XNS_RELAYER_URL, default http://localhost:8888), for example when install_relayer was run with a ui_port other than 8888. Only the port is chosen; the host is always the configured one.'),
+                s3_port: z.number().int().min(1).max(65535).optional().default(DEFAULT_S3_PORT).describe('Relayer S3 port, if install_relayer was run with an s3_port other than 9000. It is the port written into the saved S3 endpoint, unless XNS_S3_ENDPOINT names the endpoint outright.'),
             },
             annotations: {
                 readOnlyHint: false,
@@ -203,7 +184,7 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
                 openWorldHint: true,
             },
         },
-        async ({ installation_id, ui_port = DEFAULT_UI_PORT, s3_port = DEFAULT_S3_PORT }) => {
+        async ({ installation_id, ui_port, s3_port = DEFAULT_S3_PORT }) => {
             // DECISION: the server's own sign-in token is never sent to a caller-chosen
             // host. The request goes only to the server-owned Relayer UI base, the same
             // base get_host_tags uses; the tool takes no URL input. The caller picks
@@ -211,7 +192,18 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
             let keysIssued = false;
             try {
                 const uiUrl = new URL(relayerUiBase);
-                uiUrl.port = String(ui_port);
+                if (ui_port !== undefined) uiUrl.port = String(ui_port);
+                // The token goes only to the Relayer the operator configured, and only
+                // over https unless that host is loopback, private or .local.
+                const hostCheck = validateConfiguredRelayerUrl(uiUrl.toString());
+                if (!hostCheck.allowed) {
+                    return {
+                        content: [{
+                            type: 'text',
+                            text: JSON.stringify({ success: false, error: `Relayer URL rejected: ${hostCheck.reason}. Nothing was sent. Set XNS_RELAYER_URL to an https:// address.` }),
+                        }],
+                    };
+                }
                 const mcBase = `${uiUrl.toString().replace(/\/+$/, '')}/api/v1/mc`;
                 const credsPath = path.join(os.homedir(), '.xns', 'credentials');
                 let token = await tokenMgr.ensureToken();
@@ -279,18 +271,21 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
 
                 keysIssued = true;
 
-                // Step 3: derive S3 endpoint (same host, the S3 port the Relayer publishes).
+                // Step 3: the S3 endpoint is the configured one, else the same host on the S3 port the Relayer publishes.
                 // Parse rather than regex-replace: the old `.replace(/:(\d+)(\/|$)/, ...)`
                 // only rewrote an EXISTING :port slot, so a portless URL kept 80/443, a
                 // query or fragment survived into the persisted endpoint, and a ':digits'
                 // sequence in the PATH could be rewritten instead of the port (MR !33).
-                const s3Url = new URL(relayerUiBase);
-                s3Url.port = String(s3_port);
-                s3Url.username = '';
-                s3Url.password = '';
-                s3Url.search = '';
-                s3Url.hash = '';
-                const s3Endpoint = s3Url.toString().replace(/\/$/, '');
+                let s3Endpoint = configuredS3Endpoint;
+                if (!s3Endpoint) {
+                    const s3Url = new URL(relayerUiBase);
+                    s3Url.port = String(s3_port);
+                    s3Url.username = '';
+                    s3Url.password = '';
+                    s3Url.search = '';
+                    s3Url.hash = '';
+                    s3Endpoint = s3Url.toString().replace(/\/$/, '');
+                }
 
                 // Step 4: add the profile to ~/.xns/credentials (mode 0600).
                 // Read again: another program may have saved a profile in the meantime.

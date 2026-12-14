@@ -61,8 +61,39 @@ function validateHostAllowlist(urlString, options = {}) {
     return { allowed: false, reason: `Host '${hostname}' is not a loopback, private-network, or .local address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.local${containerNote}` };
 }
 
+/**
+ * Validate a Relayer address the operator configured on purpose (XNS_RELAYER_URL,
+ * XNS_S3_ENDPOINT, or the endpoint saved in their XNS profile). Unlike
+ * validateHostAllowlist, a public host is acceptable here because the operator named it,
+ * never the model or a tool argument. A host that is not loopback, RFC 1918 private or
+ * `.local` is reachable over the internet, so it must use https: sign-in tokens and S3
+ * traffic would otherwise cross the internet in clear text.
+ *
+ * @param {string} urlString - A fully qualified URL
+ * @returns {{ allowed: boolean, reason?: string }}
+ */
+function validateConfiguredRelayerUrl(urlString) {
+    let parsed;
+    try {
+        parsed = new URL(urlString);
+    } catch {
+        return { allowed: false, reason: 'URL is malformed' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { allowed: false, reason: `Scheme '${parsed.protocol}' is not supported. Use http:// for a local or private-network Relayer, https:// otherwise` };
+    }
+    if (parsed.username || parsed.password) {
+        return { allowed: false, reason: 'The URL must not carry a user name or password' };
+    }
+    if (validateHostAllowlist(urlString).allowed) return { allowed: true };
+    if (parsed.protocol !== 'https:') {
+        return { allowed: false, reason: `Host '${parsed.hostname}' is reachable over the internet, so it must use https://. Plain http is accepted only for localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and *.local` };
+    }
+    return { allowed: true };
+}
+
 // A redirect on a token-bearing request would hand the token to the redirect target,
 // defeating the allowlist above. Never follow one.
 const NO_REDIRECT_TOKEN_CONFIG = { maxRedirects: 0 };
 
-module.exports = { validateHostAllowlist, NO_REDIRECT_TOKEN_CONFIG };
+module.exports = { validateHostAllowlist, validateConfiguredRelayerUrl, NO_REDIRECT_TOKEN_CONFIG };

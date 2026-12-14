@@ -47,7 +47,7 @@ describe('server introduction over stdio', () => {
         replies = await talkToServer([INITIALIZE, TOOLS_LIST], 2);
     }, 20000);
 
-    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.17.0', () => {
+    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.18.0', () => {
         const { instructions } = replies[0].result;
 
         expect(instructions).toBe(INSTRUCTIONS);
@@ -63,13 +63,13 @@ describe('server introduction over stdio', () => {
         const install = instructions.indexOf('/plugin install xns-storage@xns-cloud');
         expect(add).toBeGreaterThanOrEqual(0);
         expect(install).toBeGreaterThan(add);
-        expect(replies[0].result.serverInfo.version).toBe('0.17.0');
+        expect(replies[0].result.serverInfo.version).toBe('0.18.0');
     });
 
-    test('tools/list returns 15 tools, each with a title in plain words', () => {
+    test('tools/list returns 23 tools, each with a title in plain words', () => {
         const { tools } = replies[1].result;
 
-        expect(tools).toHaveLength(15);
+        expect(tools).toHaveLength(23);
         for (const tool of tools) {
             expect(typeof tool.title).toBe('string');
             expect(tool.title).not.toContain('_');

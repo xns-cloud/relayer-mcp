@@ -1,7 +1,7 @@
 {
   "name": "@xns-cloud/relayer-mcp",
   "mcpName": "tech.xns/relayer",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.",
   "author": "SCP Corp",
   "license": "Apache-2.0",
@@ -59,6 +59,7 @@
   ],
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1053.0",
+    "@aws-sdk/s3-request-presigner": "^3.1053.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "axios": "^1.16.1",
     "zod": "^4.4.3"

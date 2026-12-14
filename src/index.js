@@ -26,22 +26,47 @@ const server = new McpServer({
 
 const { isInContainer } = require('./lib/environmentProbe');
 
-// Register all 15 tools
+// The Relayer the tools talk to: XNS_RELAYER_URL and XNS_S3_ENDPOINT, localhost by default.
+// A host that is not loopback, private or .local must be https, or the server does not start.
+const { resolveRelayerConfig } = require('./lib/relayerConfig');
+let relayerConfig;
+try {
+    relayerConfig = resolveRelayerConfig(process.env);
+} catch (err) {
+    process.stderr.write(`relayer-mcp: ${err.message}\n`);
+    process.exit(1);
+}
+// Tools that carry a sign-in token to the Relayer UI never follow a redirect: it would hand
+// the token to whatever host the redirect names.
+const relayerUiOptions = { relayerUiBase: relayerConfig.relayerUiBase, maxRedirects: 0 };
+
+// Register all 23 tools
 require('./tools/checkPrerequisites')(server);
 require('./tools/startRegistration')(server);
 require('./tools/checkEmailVerified')(server);
 require('./tools/installRelayer')(server, { containerProbed: isInContainer() });
 require('./tools/checkRelayerHealth')(server);
-require('./tools/startClaim')(server);
-require('./tools/checkClaimStatus')(server);
-require('./tools/getHostTags')(server);
-require('./tools/configureVpd')(server);
+require('./tools/startClaim')(server, relayerUiOptions);
+require('./tools/checkClaimStatus')(server, relayerUiOptions);
+require('./tools/getHostTags')(server, relayerUiOptions);
+require('./tools/configureVpd')(server, relayerUiOptions);
 require('./tools/verifyStorage')(server);
-require('./tools/setupCliCredentials')(server);
-require('./tools/describeSettings')(server);
-require('./tools/updateSettings')(server);
-require('./tools/restartService')(server);
-require('./tools/manageBackups')(server);
+require('./tools/setupCliCredentials')(server, { ...relayerUiOptions, s3Endpoint: relayerConfig.s3Endpoint });
+require('./tools/describeSettings')(server, relayerUiOptions);
+require('./tools/updateSettings')(server, relayerUiOptions);
+require('./tools/restartService')(server, relayerUiOptions);
+require('./tools/manageBackups')(server, relayerUiOptions);
+
+// S3 data tools: keys and endpoint come from the user's XNS profile.
+const s3Options = { s3Endpoint: relayerConfig.s3Endpoint };
+require('./tools/listBuckets')(server, s3Options);
+require('./tools/listObjects')(server, s3Options);
+require('./tools/headObject')(server, s3Options);
+require('./tools/getObject')(server, s3Options);
+require('./tools/presignUrl')(server, s3Options);
+require('./tools/createBucket')(server, s3Options);
+require('./tools/putObject')(server, s3Options);
+require('./tools/deleteObject')(server, s3Options);
 
 async function main() {
     const transport = new StdioServerTransport();

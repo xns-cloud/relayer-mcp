@@ -51,9 +51,16 @@ Both are yours to delete at any time.
 
 ## Network boundary
 
-No tool sends your sign-in token to a Relayer on the public internet. `setup_cli_credentials`
-takes no address: it sends the token only to the server's own Relayer UI (by default
-`http://localhost:8888`). `verify_storage` runs the Relayer host it is given through an allowlist
+No tool sends your sign-in token to a Relayer over plain http on the public internet. The tools that carry the token
+(`setup_cli_credentials`, `get_host_tags`, `configure_vpd`, the settings, restart and backup
+tools) send it only to the Relayer UI you configured with `XNS_RELAYER_URL` (by default
+`http://localhost:8888`). A host that is not `localhost`, loopback, private or `*.local` must be
+`https://`, or the server refuses to start; redirects are never followed on those requests.
+The S3 data tools (`list_buckets` and the rest) send signed S3 requests, never the token, to the
+endpoint in `XNS_S3_ENDPOINT` or your `~/.xns/credentials` profile, under the same https rule;
+a request signature carries the access key id, never the secret. `put_object` reads a local file
+only when you or the assistant name its absolute path, and refuses files in `~/.xns`, `~/.ssh`,
+`~/.aws` and similar key folders. `verify_storage` runs the Relayer host it is given through an allowlist
 that permits only `localhost`, loopback, RFC 1918 private ranges (`10/8`, `172.16/12`,
 `192.168/16`), and `*.local` (`src/lib/hostAllowlist.js`). Two inputs are not limited to
 private addresses: the `host` of `check_relayer_health`, which gets plain HTTP health probes;

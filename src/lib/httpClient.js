@@ -16,6 +16,7 @@ function createHttpClient(options = {}) {
         timeout: options.timeout ?? 15000,
         headers: { 'Content-Type': 'application/json' },
         validateStatus: () => true, // let callers inspect status
+        ...(options.maxRedirects === undefined ? {} : { maxRedirects: options.maxRedirects }),
     });
 
     return {

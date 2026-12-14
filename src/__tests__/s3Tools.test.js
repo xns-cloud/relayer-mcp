@@ -1,0 +1,438 @@
+'use strict';
+
+/**
+ * The eight S3 data tools, against a mocked S3 client (no network).
+ * Each tool is registered with a fake server and called through its real handler,
+ * after its input has been parsed by its own zod schema.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { z } = require('zod');
+const { Readable } = require('stream');
+
+const MIB = 1024 * 1024;
+
+function register(moduleName, options = {}) {
+    let tool;
+    require(`../tools/${moduleName}`)(
+        { registerTool: (name, config, handler) => { tool = { name, config, handler }; } },
+        options
+    );
+    const schema = z.object(tool.config.inputSchema);
+    return {
+        name: tool.name,
+        config: tool.config,
+        schema,
+        async call(input) {
+            const reply = await tool.handler(schema.parse(input));
+            return JSON.parse(reply.content[0].text);
+        },
+    };
+}
+
+// A mock S3 client: `answers` maps a command class name to a function returning the reply.
+function mockS3(answers = {}) {
+    const send = jest.fn(async (command) => {
+        const answer = answers[command.constructor.name];
+        if (!answer) throw new Error(`unexpected command ${command.constructor.name}`);
+        return answer(command.input);
+    });
+    return { send };
+}
+
+const body = (bytes) => ({ transformToByteArray: async () => new Uint8Array(bytes) });
+
+function s3Error(name, status, message = 'denied') {
+    return Object.assign(new Error(message), { name, $metadata: { httpStatusCode: status } });
+}
+
+describe('list_buckets', () => {
+    test('returns names and ISO creation dates', async () => {
+        const s3Client = mockS3({ ListBucketsCommand: () => ({ Buckets: [{ Name: 'alpha', CreationDate: new Date('2026-01-02T03:04:05Z') }, { Name: 'beta' }] }) });
+        const reply = await register('listBuckets', { s3Client }).call({});
+        expect(reply).toEqual({
+            success: true,
+            count: 2,
+            buckets: [{ name: 'alpha', created: '2026-01-02T03:04:05.000Z' }, { name: 'beta', created: null }],
+        });
+    });
+
+    test('an empty account is a success with no buckets', async () => {
+        const s3Client = mockS3({ ListBucketsCommand: () => ({}) });
+        expect(await register('listBuckets', { s3Client }).call({})).toMatchObject({ success: true, count: 0, buckets: [] });
+    });
+
+    test('an S3 refusal comes back as a failure naming the S3 error', async () => {
+        const s3Client = mockS3({ ListBucketsCommand: () => { throw s3Error('AccessDenied', 403); } });
+        const reply = await register('listBuckets', { s3Client }).call({});
+        expect(reply.success).toBe(false);
+        expect(reply.error).toContain('403 AccessDenied');
+    });
+});
+
+describe('list_objects', () => {
+    const page = {
+        Contents: [{ Key: 'docs/a.md', Size: 12, LastModified: new Date('2026-02-03T00:00:00Z'), ETag: '"e1"' }],
+        CommonPrefixes: [{ Prefix: 'docs/sub/' }],
+        IsTruncated: true,
+        NextContinuationToken: 'tok-2',
+    };
+
+    test('passes prefix, delimiter, page size and token through and shapes the page', async () => {
+        const s3Client = mockS3({ ListObjectsV2Command: () => page });
+        const reply = await register('listObjects', { s3Client }).call({ bucket: 'alpha', prefix: 'docs/', delimiter: '/', max_keys: 50, continuation_token: 'tok-1' });
+
+        expect(s3Client.send.mock.calls[0][0].input).toEqual({ Bucket: 'alpha', Prefix: 'docs/', Delimiter: '/', MaxKeys: 50, ContinuationToken: 'tok-1' });
+        expect(reply).toEqual({
+            success: true,
+            bucket: 'alpha',
+            objects: [{ key: 'docs/a.md', size: 12, last_modified: '2026-02-03T00:00:00.000Z', etag: '"e1"' }],
+            common_prefixes: ['docs/sub/'],
+            is_truncated: true,
+            next_continuation_token: 'tok-2',
+        });
+    });
+
+    test('the last page has no continuation token', async () => {
+        const s3Client = mockS3({ ListObjectsV2Command: () => ({ IsTruncated: false }) });
+        const reply = await register('listObjects', { s3Client }).call({ bucket: 'alpha' });
+        expect(reply).toMatchObject({ objects: [], common_prefixes: [], is_truncated: false, next_continuation_token: null });
+        expect(s3Client.send.mock.calls[0][0].input.MaxKeys).toBe(100);
+    });
+
+    test('page size is bounded 1 to 1000', () => {
+        const { schema } = register('listObjects', { s3Client: mockS3() });
+        expect(() => schema.parse({ bucket: 'alpha', max_keys: 0 })).toThrow();
+        expect(() => schema.parse({ bucket: 'alpha', max_keys: 1001 })).toThrow();
+        expect(schema.parse({ bucket: 'alpha', max_keys: 1000 }).max_keys).toBe(1000);
+    });
+
+    test('NoSuchBucket is reported', async () => {
+        const s3Client = mockS3({ ListObjectsV2Command: () => { throw s3Error('NoSuchBucket', 404, 'The specified bucket does not exist'); } });
+        const reply = await register('listObjects', { s3Client }).call({ bucket: 'missing' });
+        expect(reply).toEqual({ success: false, error: 'S3 returned 404 NoSuchBucket: The specified bucket does not exist' });
+    });
+});
+
+describe('head_object', () => {
+    test('returns the object metadata without a body request', async () => {
+        const s3Client = mockS3({ HeadObjectCommand: () => ({ ContentLength: 7, ContentType: 'text/plain', LastModified: new Date('2026-03-04T00:00:00Z'), ETag: '"e"', Metadata: { owner: 'me' } }) });
+        const reply = await register('headObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply).toEqual({
+            success: true, bucket: 'alpha', key: 'a.txt', size: 7, content_type: 'text/plain',
+            last_modified: '2026-03-04T00:00:00.000Z', etag: '"e"', metadata: { owner: 'me' },
+        });
+        expect(s3Client.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('a missing object is a failure', async () => {
+        const s3Client = mockS3({ HeadObjectCommand: () => { throw s3Error('NotFound', 404, 'UnknownError'); } });
+        const reply = await register('headObject', { s3Client }).call({ bucket: 'alpha', key: 'nope' });
+        expect(reply).toEqual({ success: false, error: 'S3 returned 404 NotFound' });
+    });
+
+    test('an object key over 1024 bytes is refused by the schema', () => {
+        const { schema } = register('headObject', { s3Client: mockS3() });
+        expect(() => schema.parse({ bucket: 'alpha', key: 'k'.repeat(1025) })).toThrow();
+        expect(schema.parse({ bucket: 'alpha', key: 'k'.repeat(1024) }).key).toHaveLength(1024);
+    });
+});
+
+describe('get_object', () => {
+    const head = (over = {}) => ({ ContentLength: 5, ContentType: 'text/markdown', ...over });
+
+    function client({ headReply, bytes }) {
+        return mockS3({
+            HeadObjectCommand: () => headReply,
+            GetObjectCommand: () => ({ Body: body(bytes) }),
+        });
+    }
+
+    test('returns UTF-8 text inline', async () => {
+        const s3Client = client({ headReply: head(), bytes: Buffer.from('héllo') });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.md' });
+        expect(reply).toMatchObject({ success: true, inline: true, content: 'héllo', content_type: 'text/markdown' });
+    });
+
+    test('returns JSON inline', async () => {
+        const s3Client = client({ headReply: head({ ContentType: 'application/json; charset=utf-8' }), bytes: Buffer.from('{"a":1}') });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.json' });
+        expect(reply).toMatchObject({ inline: true, content: '{"a":1}' });
+    });
+
+    test('an octet-stream object with a text extension is read as text', async () => {
+        const s3Client = client({ headReply: head({ ContentType: 'application/octet-stream' }), bytes: Buffer.from('# hi') });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'notes.md' });
+        expect(reply).toMatchObject({ inline: true, content: '# hi' });
+    });
+
+    test('exactly 1 MiB is inline; one byte more is metadata and a presign hint without a download', async () => {
+        const atLimit = client({ headReply: head({ ContentLength: MIB }), bytes: Buffer.alloc(MIB, 97) });
+        const ok = await register('getObject', { s3Client: atLimit }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(ok.inline).toBe(true);
+
+        const over = client({ headReply: head({ ContentLength: MIB + 1 }), bytes: Buffer.alloc(0) });
+        const big = await register('getObject', { s3Client: over }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(big).toMatchObject({ success: true, inline: false, size: MIB + 1 });
+        expect(big.hint).toContain('presign_url');
+        expect(big).not.toHaveProperty('content');
+        expect(over.send.mock.calls.map(([c]) => c.constructor.name)).toEqual(['HeadObjectCommand']);
+    });
+
+    test('a body larger than the head said is not returned', async () => {
+        const s3Client = client({ headReply: head({ ContentLength: 10 }), bytes: Buffer.alloc(MIB + 5, 97) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply).toMatchObject({ inline: false, size: MIB + 5 });
+        expect(reply).not.toHaveProperty('content');
+    });
+
+    test('a binary type returns metadata and a hint, and never downloads', async () => {
+        const s3Client = client({ headReply: head({ ContentType: 'image/png' }), bytes: Buffer.from([0x89, 0x50]) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'logo.png' });
+        expect(reply).toMatchObject({ success: true, inline: false, content_type: 'image/png' });
+        expect(reply.hint).toContain('presign_url');
+        expect(s3Client.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('text-typed bytes that are not UTF-8 return metadata and a hint', async () => {
+        const s3Client = client({ headReply: head(), bytes: Buffer.from([0xff, 0xfe, 0xfd]) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply).toMatchObject({ inline: false });
+        expect(reply.hint).toContain('not valid UTF-8');
+    });
+
+    test('a missing object is a failure', async () => {
+        const s3Client = mockS3({ HeadObjectCommand: () => { throw s3Error('NotFound', 404, 'UnknownError'); } });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'nope.txt' });
+        expect(reply.success).toBe(false);
+    });
+});
+
+describe('presign_url', () => {
+    test('signs a GET link with the default hour and the requested key', async () => {
+        const presign = jest.fn(async () => 'https://s3.example.com/alpha/a.txt?X-Amz-Signature=abc');
+        const s3Client = mockS3();
+        const reply = await register('presignUrl', { s3Client, presign }).call({ bucket: 'alpha', key: 'a.txt' });
+
+        expect(reply).toMatchObject({ success: true, method: 'GET', expires_in: 3600, url: 'https://s3.example.com/alpha/a.txt?X-Amz-Signature=abc' });
+        const [client, command, signing] = presign.mock.calls[0];
+        expect(client).toBe(s3Client);
+        expect(command.constructor.name).toBe('GetObjectCommand');
+        expect(command.input).toEqual({ Bucket: 'alpha', Key: 'a.txt' });
+        expect(signing).toEqual({ expiresIn: 3600 });
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('PUT signs an upload link', async () => {
+        const presign = jest.fn(async () => 'https://s3.example.com/u');
+        await register('presignUrl', { s3Client: mockS3(), presign }).call({ bucket: 'alpha', key: 'a.bin', method: 'PUT', expires_in: 600 });
+        expect(presign.mock.calls[0][1].constructor.name).toBe('PutObjectCommand');
+        expect(presign.mock.calls[0][2]).toEqual({ expiresIn: 600 });
+    });
+
+    test('expiry is bounded: 60 seconds to 7 days', () => {
+        const { schema } = register('presignUrl', { s3Client: mockS3() });
+        expect(() => schema.parse({ bucket: 'alpha', key: 'k', expires_in: 59 })).toThrow();
+        expect(() => schema.parse({ bucket: 'alpha', key: 'k', expires_in: 604801 })).toThrow();
+        expect(schema.parse({ bucket: 'alpha', key: 'k', expires_in: 60 }).expires_in).toBe(60);
+        expect(schema.parse({ bucket: 'alpha', key: 'k', expires_in: 604800 }).expires_in).toBe(604800);
+    });
+
+    test('the handler enforces the bounds when called without the schema', async () => {
+        const presign = jest.fn();
+        let handler;
+        require('../tools/presignUrl')({ registerTool: (n, c, h) => { handler = h; } }, { s3Client: mockS3(), presign });
+        const reply = JSON.parse((await handler({ bucket: 'alpha', key: 'k', method: 'GET', expires_in: 9999999 })).content[0].text);
+        expect(reply.success).toBe(false);
+        expect(presign).not.toHaveBeenCalled();
+    });
+
+    test('only GET and PUT are accepted', () => {
+        const { schema } = register('presignUrl', { s3Client: mockS3() });
+        expect(() => schema.parse({ bucket: 'alpha', key: 'k', method: 'DELETE' })).toThrow();
+    });
+
+    test('the default presigner produces a real signed URL for the configured endpoint', async () => {
+        const { S3Client } = require('@aws-sdk/client-s3');
+        const s3Client = new S3Client({
+            endpoint: 'https://s3.example.com', region: 'us-east-1', forcePathStyle: true,
+            credentials: { accessKeyId: 'AKTEST', secretAccessKey: 'SKTEST' },
+        });
+        const reply = await register('presignUrl', { s3Client }).call({ bucket: 'alpha', key: 'a b.txt', expires_in: 120 });
+        const url = new URL(reply.url);
+        expect(url.origin).toBe('https://s3.example.com');
+        expect(url.pathname).toBe('/alpha/a%20b.txt');
+        expect(url.searchParams.get('X-Amz-Expires')).toBe('120');
+        expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
+        expect(reply.url).not.toContain('SKTEST');
+    });
+});
+
+describe('create_bucket', () => {
+    test('creates a bucket', async () => {
+        const s3Client = mockS3({ CreateBucketCommand: () => ({}) });
+        const reply = await register('createBucket', { s3Client }).call({ bucket: 'my-bucket.1' });
+        expect(reply).toEqual({ success: true, bucket: 'my-bucket.1' });
+        expect(s3Client.send.mock.calls[0][0].input).toEqual({ Bucket: 'my-bucket.1' });
+    });
+
+    test.each(['Upper-Case', 'under_score', '-leading', 'trailing-'])('refuses the invalid name %s before any request', async (name) => {
+        const s3Client = mockS3();
+        const reply = await register('createBucket', { s3Client }).call({ bucket: name });
+        expect(reply.success).toBe(false);
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('names shorter than 3 or longer than 63 characters are refused by the schema', () => {
+        const { schema } = register('createBucket', { s3Client: mockS3() });
+        expect(() => schema.parse({ bucket: 'ab' })).toThrow();
+        expect(() => schema.parse({ bucket: 'a'.repeat(64) })).toThrow();
+        expect(schema.parse({ bucket: 'a'.repeat(63) }).bucket).toHaveLength(63);
+    });
+
+    test('a taken name is reported', async () => {
+        const s3Client = mockS3({ CreateBucketCommand: () => { throw s3Error('BucketAlreadyExists', 409, 'taken'); } });
+        const reply = await register('createBucket', { s3Client }).call({ bucket: 'taken-name' });
+        expect(reply.error).toContain('409 BucketAlreadyExists');
+    });
+});
+
+describe('put_object', () => {
+    let home;
+    beforeEach(() => { home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xns-put-'))); });
+    afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
+
+    const putClient = () => mockS3({ PutObjectCommand: () => ({ ETag: '"etag"' }) });
+
+    test('uploads inline content with its byte length and type', async () => {
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'n.md', content: 'héllo', content_type: 'text/markdown' });
+        expect(reply).toEqual({ success: true, bucket: 'alpha', key: 'n.md', size: 6, etag: '"etag"' });
+        const input = s3Client.send.mock.calls[0][0].input;
+        expect(input).toMatchObject({ Bucket: 'alpha', Key: 'n.md', ContentLength: 6, ContentType: 'text/markdown' });
+        expect(Buffer.from(input.Body).toString('utf8')).toBe('héllo');
+    });
+
+    test('uploads a local file by absolute path as a stream', async () => {
+        const file = path.join(home, 'data.csv');
+        fs.writeFileSync(file, 'a,b\n1,2\n');
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'data.csv', file_path: file });
+        expect(reply).toMatchObject({ success: true, size: 8 });
+        const input = s3Client.send.mock.calls[0][0].input;
+        expect(input.Body).toBeInstanceOf(Readable);
+        expect(input.ContentLength).toBe(8);
+        input.Body.destroy();
+    });
+
+    test('exactly one of content and file_path is required', async () => {
+        const s3Client = putClient();
+        const tool = register('putObject', { s3Client, homeDir: home });
+        expect((await tool.call({ bucket: 'alpha', key: 'k' })).success).toBe(false);
+        expect((await tool.call({ bucket: 'alpha', key: 'k', content: 'x', file_path: '/tmp/x' })).success).toBe(false);
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('inline content over 1 MiB is refused and points at file_path and presign_url; exactly 1 MiB is accepted', async () => {
+        const s3Client = putClient();
+        const tool = register('putObject', { s3Client, homeDir: home });
+        const big = await tool.call({ bucket: 'alpha', key: 'k', content: 'a'.repeat(MIB + 1) });
+        expect(big.success).toBe(false);
+        expect(big.error).toContain('presign_url');
+        expect(s3Client.send).not.toHaveBeenCalled();
+        expect((await tool.call({ bucket: 'alpha', key: 'k', content: 'a'.repeat(MIB) })).success).toBe(true);
+    });
+
+    test('a relative file_path is refused', async () => {
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: 'data.csv' });
+        expect(reply).toEqual({ success: false, error: 'file_path must be an absolute path.' });
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('a missing file and a directory are refused', async () => {
+        const s3Client = putClient();
+        const tool = register('putObject', { s3Client, homeDir: home });
+        expect((await tool.call({ bucket: 'alpha', key: 'k', file_path: path.join(home, 'nope') })).error).toContain('does not exist');
+        expect((await tool.call({ bucket: 'alpha', key: 'k', file_path: home })).error).toContain('regular file');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test.each(['.xns/credentials', '.ssh/id_ed25519', '.aws/credentials', '.config/gcloud/creds.json'])('refuses ~/%s', async (rel) => {
+        const file = path.join(home, rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'secret');
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+        expect(reply.success).toBe(false);
+        expect(reply.error).toContain('never uploaded');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('refuses a symlink that points into a key folder', async () => {
+        const target = path.join(home, '.ssh', 'id_rsa');
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, 'secret');
+        const link = path.join(home, 'innocent.txt');
+        fs.symlinkSync(target, link);
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: link });
+        expect(reply.success).toBe(false);
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('a folder whose name only starts like a key folder is allowed', async () => {
+        const file = path.join(home, '.sshfoo', 'notes.txt');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'ok');
+        const reply = await register('putObject', { s3Client: putClient(), homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+        expect(reply.success).toBe(true);
+    });
+});
+
+describe('delete_object', () => {
+    test('does nothing without confirm', async () => {
+        const s3Client = mockS3({ DeleteObjectCommand: () => ({}) });
+        const reply = await register('deleteObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply.success).toBe(false);
+        expect(reply.error).toContain('confirm');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('does nothing with confirm false', async () => {
+        const s3Client = mockS3({ DeleteObjectCommand: () => ({}) });
+        const reply = await register('deleteObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt', confirm: false });
+        expect(reply.success).toBe(false);
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test.each(['true', 'yes', 1])('a handler called directly with confirm %p does nothing', async (value) => {
+        const s3Client = mockS3({ DeleteObjectCommand: () => ({}) });
+        let handler;
+        require('../tools/deleteObject')({ registerTool: (n, c, h) => { handler = h; } }, { s3Client });
+        const reply = JSON.parse((await handler({ bucket: 'alpha', key: 'a.txt', confirm: value })).content[0].text);
+        expect(reply.success).toBe(false);
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('deletes with confirm true', async () => {
+        const s3Client = mockS3({ DeleteObjectCommand: () => ({}) });
+        const reply = await register('deleteObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt', confirm: true });
+        expect(reply).toEqual({ success: true, bucket: 'alpha', key: 'a.txt', deleted: true });
+        expect(s3Client.send.mock.calls[0][0].input).toEqual({ Bucket: 'alpha', Key: 'a.txt' });
+    });
+});
+
+describe('every S3 tool: an unexpected error', () => {
+    test('is logged on the server and not echoed to the model', async () => {
+        const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const s3Client = mockS3({ ListBucketsCommand: () => { throw new Error('connect ECONNREFUSED key=SECRETVALUE'); } });
+        const reply = await register('listBuckets', { s3Client }).call({});
+        expect(reply.success).toBe(false);
+        expect(JSON.stringify(reply)).not.toContain('SECRETVALUE');
+        expect(spy).toHaveBeenCalled();
+        spy.mockRestore();
+    });
+});

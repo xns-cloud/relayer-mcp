@@ -1,0 +1,96 @@
+'use strict';
+
+const path = require('path');
+const { GetObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
+const { createS3Session, jsonResult, failureResult } = require('../lib/s3Session');
+const { bucketSchema, keySchema } = require('../lib/s3Schemas');
+
+// Inline content stays well under Claude's tool-output ceiling.
+const MAX_INLINE_BYTES = 1024 * 1024;
+
+const TEXT_TYPE = /^(text\/|application\/(json|xml|yaml|x-yaml|toml|x-ndjson|ndjson|csv)\b|application\/[\w.+-]+\+(json|xml|yaml)\b)/i;
+const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream']);
+const TEXT_EXTENSIONS = new Set([
+    '.txt', '.md', '.markdown', '.json', '.jsonl', '.ndjson', '.csv', '.tsv', '.yaml', '.yml',
+    '.toml', '.xml', '.html', '.htm', '.log', '.ini', '.cfg', '.conf', '.env', '.sql', '.rst',
+]);
+
+function looksLikeText(contentType, key) {
+    const type = (contentType || '').split(';')[0].trim().toLowerCase();
+    if (TEXT_TYPE.test(type)) return true;
+    // Uploads from tools that set no type arrive as octet-stream: fall back to the extension.
+    return GENERIC_TYPES.has(type) && TEXT_EXTENSIONS.has(path.extname(key).toLowerCase());
+}
+
+/** Decode strictly: a byte sequence that is not UTF-8 means the object is not text. */
+function decodeUtf8(bytes) {
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Tool: get_object
+ *
+ * Returns text, JSON and Markdown objects up to 1 MiB inline. Anything larger or binary
+ * returns its metadata and a hint to use presign_url, so a large download never lands in
+ * the conversation.
+ */
+module.exports = function registerGetObject(server, options = {}) {
+    const session = createS3Session(options);
+
+    server.registerTool(
+        'get_object',
+        {
+            title: 'Read object',
+            description: 'Read an object\'s content inline when it is UTF-8 text, JSON or Markdown of at most 1 MiB. A larger or binary object comes back as metadata only, with a hint to call presign_url for a download link.',
+            inputSchema: {
+                bucket: bucketSchema,
+                key: keySchema,
+            },
+            annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                openWorldHint: true,
+            },
+        },
+        async ({ bucket, key }) => {
+            try {
+                const { client } = session.resolve();
+                const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+                const meta = {
+                    bucket,
+                    key,
+                    size: head.ContentLength,
+                    content_type: head.ContentType || null,
+                    last_modified: head.LastModified ? new Date(head.LastModified).toISOString() : null,
+                    etag: head.ETag || null,
+                };
+
+                if (head.ContentLength > MAX_INLINE_BYTES) {
+                    return jsonResult({ success: true, inline: false, ...meta, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
+                }
+                if (!looksLikeText(head.ContentType, key)) {
+                    return jsonResult({ success: true, inline: false, ...meta, hint: 'The object is not text, JSON or Markdown, so its content is not shown. Call presign_url with method GET for a download link.' });
+                }
+
+                const resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+                const bytes = await resp.Body.transformToByteArray();
+                if (bytes.length > MAX_INLINE_BYTES) {
+                    return jsonResult({ success: true, inline: false, ...meta, size: bytes.length, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
+                }
+                const content = decodeUtf8(bytes);
+                if (content === null) {
+                    return jsonResult({ success: true, inline: false, ...meta, hint: 'The object is not valid UTF-8 text, so its content is not shown. Call presign_url with method GET for a download link.' });
+                }
+                return jsonResult({ success: true, inline: true, ...meta, content });
+            } catch (err) {
+                return failureResult('get_object', err);
+            }
+        }
+    );
+};
+
+module.exports.MAX_INLINE_BYTES = MAX_INLINE_BYTES;

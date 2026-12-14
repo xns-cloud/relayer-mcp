@@ -31,6 +31,14 @@ const ALL_TOOL_MODULES = [
     '../tools/updateSettings',
     '../tools/restartService',
     '../tools/manageBackups',
+    '../tools/listBuckets',
+    '../tools/listObjects',
+    '../tools/headObject',
+    '../tools/getObject',
+    '../tools/presignUrl',
+    '../tools/createBucket',
+    '../tools/putObject',
+    '../tools/deleteObject',
 ];
 
 // The title a client shows for each tool: plain words, never the snake_case name.
@@ -50,6 +58,14 @@ const TITLES = {
     update_settings: 'Update settings',
     restart_service: 'Restart service',
     manage_backups: 'Manage backups',
+    list_buckets: 'List buckets',
+    list_objects: 'List objects',
+    head_object: 'Get object metadata',
+    get_object: 'Read object',
+    presign_url: 'Create presigned URL',
+    create_bucket: 'Create bucket',
+    put_object: 'Upload object',
+    delete_object: 'Delete object',
 };
 
 describe('T1 Contract-Gap: tools-list-entry-sample config shape', () => {

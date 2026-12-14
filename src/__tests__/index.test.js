@@ -6,7 +6,7 @@
  */
 
 describe('index.js entrypoint', () => {
-    test('registers exactly 15 tools with expected names', () => {
+    test('registers exactly 23 tools with expected names', () => {
         const { server } = require('../index');
 
         const expectedTools = [
@@ -25,12 +25,20 @@ describe('index.js entrypoint', () => {
             'update_settings',
             'restart_service',
             'manage_backups',
+            'list_buckets',
+            'list_objects',
+            'head_object',
+            'get_object',
+            'presign_url',
+            'create_bucket',
+            'put_object',
+            'delete_object',
         ];
 
         // Access the internal tool registry
         const registeredNames = Object.keys(server._registeredTools);
 
-        expect(registeredNames).toHaveLength(15);
+        expect(registeredNames).toHaveLength(23);
         expect(registeredNames.sort()).toEqual(expectedTools.sort());
     });
 });

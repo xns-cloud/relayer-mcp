@@ -35,6 +35,14 @@ const fixtureData = {
         { name: 'update_settings',       readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
         { name: 'restart_service',       readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
         { name: 'manage_backups',        readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
+        { name: 'list_buckets',          readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'list_objects',          readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'head_object',           readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'get_object',            readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'presign_url',           readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'create_bucket',         readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+        { name: 'put_object',            readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
+        { name: 'delete_object',         readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
     ],
 };
 
@@ -52,8 +60,8 @@ for (const tool of fixtureData.tools) {
 const registeredTools = server._registeredTools;
 
 describe('E-A2 annotation-presence contract', () => {
-    test('exactly 15 tools are registered', () => {
-        expect(Object.keys(registeredTools)).toHaveLength(15);
+    test('exactly 23 tools are registered', () => {
+        expect(Object.keys(registeredTools)).toHaveLength(23);
     });
 
     test('every registered tool has an annotations object', () => {
@@ -78,31 +86,33 @@ describe('E-A2 annotation-presence contract', () => {
         },
     );
 
-    // AC3: destructiveHint true on exactly 5 tools
-    test('destructiveHint true on exactly 5 tools', () => {
+    // AC3: destructiveHint true on exactly 7 tools (create_bucket only adds, so it is not one)
+    test('destructiveHint true on exactly 7 tools', () => {
         const destructive = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.destructiveHint === true)
             .map(([name]) => name)
             .sort();
 
         expect(destructive).toEqual([
+            'delete_object',
             'install_relayer',
             'manage_backups',
+            'put_object',
             'restart_service',
             'setup_cli_credentials',
             'update_settings',
         ]);
     });
 
-    // AC2: 7 read-only / 8 mutating
-    test('readOnlyHint split is 7 read-only / 8 mutating', () => {
+    // AC2: 12 read-only / 11 mutating
+    test('readOnlyHint split is 12 read-only / 11 mutating', () => {
         const readOnly = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.readOnlyHint === true);
         const mutating = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.readOnlyHint === false);
 
-        expect(readOnly).toHaveLength(7);
-        expect(mutating).toHaveLength(8);
+        expect(readOnly).toHaveLength(12);
+        expect(mutating).toHaveLength(11);
     });
 
     // All three hints must be explicitly set (not relying on spec defaults)
