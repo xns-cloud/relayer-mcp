@@ -18,3 +18,4 @@ Dockerfile
 .dockerignore
 Dockerfile.hosted
 src/hosted/
+hosted/

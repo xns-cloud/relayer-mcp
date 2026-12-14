@@ -9,7 +9,7 @@ ENV NODE_ENV=production
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+COPY hosted/package.json hosted/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src/lib/nodeVersion.js ./src/lib/nodeVersion.js

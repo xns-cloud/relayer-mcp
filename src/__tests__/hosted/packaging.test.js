@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { loadConfig } = require('../../hosted/config');
 
 const root = path.resolve(__dirname, '..', '..', '..');
@@ -22,9 +23,46 @@ describe('hosted code stays out of the published packages', () => {
         expect(lines).toContain('Dockerfile.hosted');
     });
 
-    test('the stdio entry point does not load the hosted code', () => {
-        expect(read('src/index.js')).not.toMatch(/hosted/);
+    test('no shipped file loads the hosted code', () => {
+        const shipped = [];
+        const walk = (entry) => {
+            const full = path.join(root, entry);
+            if (fs.statSync(full).isDirectory()) {
+                fs.readdirSync(full).forEach((name) => walk(path.join(entry, name)));
+            } else if (full.endsWith('.js')) {
+                shipped.push(entry);
+            }
+        };
+        pkg.files.filter((entry) => entry.startsWith('src/')).forEach(walk);
+        expect(shipped.length).toBeGreaterThan(20);
+        for (const file of shipped) {
+            expect({ file, loadsHosted: /require\([^)]*hosted|from\s+['"][^'"]*hosted/.test(read(file)) }).toEqual({ file, loadsHosted: false });
+        }
         expect(read('Dockerfile')).not.toMatch(/hosted/);
+    });
+
+    test('npm pack lists nothing from src/hosted or hosted/', () => {
+        const output = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8' });
+        const paths = JSON.parse(output)[0].files.map((file) => file.path);
+        expect(paths.length).toBeGreaterThan(20);
+        expect(paths.filter((file) => /^(src\/hosted|hosted)\//.test(file) || file === 'Dockerfile.hosted')).toEqual([]);
+    });
+
+    test('the hosted dependencies live in hosted/package.json, not in the root package', () => {
+        const hosted = JSON.parse(read('hosted/package.json'));
+        expect(hosted.dependencies.express).toBeDefined();
+        expect(hosted.dependencies['@modelcontextprotocol/sdk']).toBeDefined();
+        expect(hosted.version).toBe(pkg.version);
+        expect(hosted.mcpName).toBe(pkg.mcpName);
+        for (const name of ['express', 'jose']) {
+            expect(pkg.dependencies[name]).toBeUndefined();
+            expect((pkg.devDependencies || {})[name]).toBeUndefined();
+        }
+        expect(fs.existsSync(path.join(root, 'hosted/package-lock.json'))).toBe(true);
+        expect(read('.mcpbignore').split('\n').map((line) => line.trim())).toContain('hosted/');
+        const dockerfile = read('Dockerfile.hosted');
+        expect(dockerfile).toMatch(/^COPY hosted\/package\.json hosted\/package-lock\.json \.\/$/m);
+        expect(dockerfile).not.toMatch(/^COPY package\.json/m);
     });
 
     test('the hosted image is node 24 alpine, non-root, and starts the hosted entry', () => {
