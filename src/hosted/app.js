@@ -66,7 +66,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     app.disable('x-powered-by');
     const logRequest = createRequestLogger(logWrite);
     const logFailure = createDiagnosticLogger(diagnosticWrite);
-    const consoleClient = createConsoleClient({ baseUrl: config.consoleBaseUrl, fetchImpl });
+    const consoleClient = createConsoleClient({ baseUrl: config.consoleBaseUrl, fetchImpl, logFailure });
     const metadataPath = metadataPathFor(config.resourceUrl);
     const metadataUrl = new URL(metadataPath, config.resourceUrl).href;
     const resourcePath = new URL(config.resourceUrl).pathname;

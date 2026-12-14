@@ -6,8 +6,8 @@ const REQUEST_TIMEOUT_MS = 10000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 class AccountServiceError extends Error {
-    constructor(message, status) {
-        super(message);
+    constructor(message, status, options) {
+        super(message, options);
         this.status = status;
     }
 }
@@ -16,8 +16,8 @@ async function readCapped(response) {
     try {
         return await readBodyCapped(response, MAX_RESPONSE_BYTES);
     } catch (err) {
-        if (err instanceof BodyTooLarge) throw new AccountServiceError('The XNS account service answer was larger than expected.', 200);
-        throw new AccountServiceError('The XNS account service answer was cut off.', 200);
+        if (err instanceof BodyTooLarge) throw new AccountServiceError('The XNS account service answer was larger than expected.', 200, { cause: err });
+        throw new AccountServiceError('The XNS account service answer was cut off.', 200, { cause: err });
     }
 }
 
@@ -26,9 +26,18 @@ async function readCapped(response) {
  * configuration and paths are constants in the tools, so the token only ever goes to that host.
  * Redirects are not followed, which would hand the token to another host.
  *
- * @param {{baseUrl:string, fetchImpl?: typeof fetch}} options
+ * Every failure keeps its original error as `cause` and is passed to `logFailure` (server side
+ * only; the message the caller sees stays generic). Neither the token nor the URL is logged.
+ *
+ * @param {{baseUrl:string, fetchImpl?: typeof fetch, logFailure?: (event:string, err:Error) => void}} options
  */
-function createConsoleClient({ baseUrl, fetchImpl = fetch }) {
+function createConsoleClient({ baseUrl, fetchImpl = fetch, logFailure = () => {} }) {
+    function fail(event, message, status, cause) {
+        const error = new AccountServiceError(message, status, { cause });
+        logFailure(event, error);
+        return error;
+    }
+
     async function getJson(path, bearerToken) {
         let response;
         try {
@@ -38,8 +47,8 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch }) {
                 headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json' },
                 signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             });
-        } catch {
-            throw new AccountServiceError('The XNS account service did not answer. Try again in a moment.', 0);
+        } catch (err) {
+            throw fail('console_request_failed', 'The XNS account service did not answer. Try again in a moment.', 0, err);
         }
         if (response.status === 401 || response.status === 403) {
             throw new AccountServiceError('The XNS account service did not accept this sign-in. Disconnect and reconnect the XNS connector, then try again.', response.status);
@@ -47,11 +56,17 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch }) {
         if (response.status !== 200) {
             throw new AccountServiceError(`The XNS account service answered with status ${response.status}. Try again later.`, response.status);
         }
-        const text = await readCapped(response);
+        let text;
+        try {
+            text = await readCapped(response);
+        } catch (err) {
+            logFailure('console_body_failed', err);
+            throw err;
+        }
         try {
             return JSON.parse(text);
-        } catch {
-            throw new AccountServiceError('The XNS account service answer was not readable.', 200);
+        } catch (err) {
+            throw fail('console_json_failed', 'The XNS account service answer was not readable.', 200, err);
         }
     }
     return { getJson };

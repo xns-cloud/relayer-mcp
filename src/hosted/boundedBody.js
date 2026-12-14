@@ -41,7 +41,7 @@ async function readBodyCapped(response, maxBytes) {
         }
     } catch (err) {
         if (err instanceof BodyTooLarge) throw err;
-        throw new BodyUnreadable('read failed');
+        throw new BodyUnreadable('read failed', { cause: err });
     }
     return Buffer.concat(chunks).toString('utf8');
 }
