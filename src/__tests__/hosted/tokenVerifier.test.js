@@ -34,7 +34,7 @@ describe('hosted token verifier', () => {
     });
 
     test('accepts a token whose aud lists the resource among others', async () => {
-        await expect(verifier.verifyAccessToken(signer.sign({ aud: ['account', RESOURCE] }))).resolves.toBeDefined();
+        await expect(verifier.verifyAccessToken(signer.sign({ aud: ['account', RESOURCE] }))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
     });
 
     const refusals = [
@@ -77,7 +77,7 @@ describe('hosted token verifier', () => {
     });
 
     test('the same token with alg RS256 is accepted, so the cases above fail only on alg', async () => {
-        await expect(verifier.verifyAccessToken(signRaw({ alg: 'RS256', kid: KID }, validClaims(), signer.privateKey))).resolves.toBeDefined();
+        await expect(verifier.verifyAccessToken(signRaw({ alg: 'RS256', kid: KID }, validClaims(), signer.privateKey))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
     });
 
     test('refuses a header with crit', async () => {
@@ -104,7 +104,7 @@ describe('hosted token verifier', () => {
         const standard = (segment) => Buffer.from(segment, 'base64url').toString('base64');
 
         test('the unmodified token is accepted', async () => {
-            await expect(verifier.verifyAccessToken(parts().join('.'))).resolves.toBeDefined();
+            await expect(verifier.verifyAccessToken(parts().join('.'))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
         });
 
         test.each([
@@ -197,6 +197,6 @@ describe('hosted token verifier: key loading', () => {
         await verifier.verifyAccessToken(token());
         healthy = false;
         clock += 11 * 60 * 1000;
-        await expect(verifier.verifyAccessToken(token())).resolves.toBeDefined();
+        await expect(verifier.verifyAccessToken(token())).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
     });
 });

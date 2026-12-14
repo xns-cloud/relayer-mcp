@@ -5,15 +5,15 @@ const { createConsoleClient, AccountServiceError } = require('../../hosted/conso
 const MIB = 1024 * 1024;
 
 function streamOf(chunks) {
-    let cancelled = false;
+    let canceled = false;
     let index = 0;
     const body = new ReadableStream({
         pull(controller) {
-            if (cancelled || index >= chunks.length) { controller.close(); return; }
+            if (canceled || index >= chunks.length) { controller.close(); return; }
             controller.enqueue(chunks[index]);
             index += 1;
         },
-        cancel() { cancelled = true; },
+        cancel() { canceled = true; },
     });
     return { body, pulled: () => index };
 }

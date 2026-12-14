@@ -77,7 +77,8 @@ describe('hosted code stays out of the published packages', () => {
         const crypto = require('crypto');
         const sources = read('src/hosted/data/SOURCES.md');
         for (const file of ['pricing.json', 'competitors.json', 'cloud-init.yaml']) {
-            const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'src/hosted/data', file))).digest('hex');
+            // Structural guard, deliberate: vendored data must match the checksums recorded in SOURCES.md.
+            const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'src/hosted/data', file))).digest('hex'); // nosemgrep: mnt.e.development.code-atlas.semgrep.a1-source-text-scan
             expect(sources).toContain(digest);
         }
     });

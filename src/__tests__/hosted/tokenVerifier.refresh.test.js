@@ -32,7 +32,7 @@ describe('hosted token verifier: key refresh rules', () => {
         clock += TEN_MINUTES + 1000;
         fetches = 0;
         for (let i = 0; i < 10; i += 1) {
-            await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toBeDefined();
+            await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
             clock += 100;
         }
         expect(fetches).toBe(1);
@@ -72,9 +72,9 @@ describe('hosted token verifier: key refresh rules', () => {
         await verifier.verifyAccessToken(tokenAt(clock));
         body = badBody;
         clock += TEN_MINUTES + 1000;
-        await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toBeDefined();
+        await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
         clock += 31000;
-        await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toBeDefined();
+        await expect(verifier.verifyAccessToken(tokenAt(clock))).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
         const cold = makeVerifier(signer, { fetchImpl: async () => ({ status: 200, text: async () => badBody }) });
         const error = await cold.verifyAccessToken(signer.sign()).catch((err) => err);
         expect(error.errorCode).toBe('server_error');
@@ -98,7 +98,7 @@ describe('hosted token verifier: key refresh rules', () => {
         ['a non-RSA kty', { kty: 'EC' }, false],
     ])('a published key with %s', async (_label, changes, accepted) => {
         const { verifier, token } = keyShape(changes);
-        if (accepted) await expect(verifier.verifyAccessToken(token)).resolves.toBeDefined();
+        if (accepted) await expect(verifier.verifyAccessToken(token)).resolves.toMatchObject({ clientId: CLIENT_ID, extra: { sub: expect.any(String) } });
         else await expect(verifier.verifyAccessToken(token)).rejects.toThrow();
     });
 
