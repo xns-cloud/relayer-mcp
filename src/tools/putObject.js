@@ -60,7 +60,32 @@ function resolveUploadFile(filePath, homeDir) {
     const stat = fs.statSync(real);
     if (!stat.isFile()) throw refusal('file_path must be a regular file.');
     if (stat.size > MAX_FILE_BYTES) throw refusal(`file_path is larger than ${MAX_FILE_BYTES} bytes, the most one upload can carry.`);
-    return { real, size: stat.size };
+    return { real, size: stat.size, dev: stat.dev, ino: stat.ino };
+}
+
+/**
+ * Open the validated file once and check that the descriptor is the file that was
+ * validated. The path is only a name: between the checks above and the open it could be
+ * swapped for another file or a link to a private one. O_NOFOLLOW refuses a link at the
+ * final component, and the dev and inode comparison refuses a different file.
+ */
+function openValidatedFile(file) {
+    const changed = () => refusal('file_path changed while it was being opened, so it was not uploaded.');
+    let fd;
+    try {
+        fd = fs.openSync(file.real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    } catch {
+        throw changed();
+    }
+    try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.dev !== file.dev || stat.ino !== file.ino) throw changed();
+        if (stat.size > MAX_FILE_BYTES) throw refusal(`file_path is larger than ${MAX_FILE_BYTES} bytes, the most one upload can carry.`);
+        return { fd, size: stat.size };
+    } catch (err) {
+        fs.closeSync(fd);
+        throw err;
+    }
 }
 
 /**
@@ -108,8 +133,11 @@ module.exports = function registerPutObject(server, options = {}) {
                     body = Buffer.from(content, 'utf8');
                 } else {
                     const file = resolveUploadFile(file_path, options.homeDir || os.homedir());
-                    size = file.size;
-                    body = fs.createReadStream(file.real);
+                    // Stream from the descriptor that was checked, with no second open of the
+                    // path, and send the length that descriptor reports.
+                    const opened = openValidatedFile(file);
+                    size = opened.size;
+                    body = fs.createReadStream(null, { fd: opened.fd, autoClose: true });
                 }
 
                 const { client } = session.resolve();

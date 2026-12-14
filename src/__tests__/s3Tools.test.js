@@ -422,6 +422,63 @@ describe('put_object', () => {
         input.Body.destroy();
     });
 
+    describe('a file swapped after it was validated', () => {
+        afterEach(() => { jest.restoreAllMocks(); });
+
+        // Run `swap` after the path checks and just before the file is opened.
+        function swapBeforeOpen(swap) {
+            const realOpen = fs.openSync;
+            jest.spyOn(fs, 'openSync').mockImplementation((...args) => { swap(); return realOpen(...args); });
+        }
+
+        test('a different file at the same path is not uploaded', async () => {
+            const file = path.join(home, 'data.txt');
+            fs.writeFileSync(file, 'public');
+            fs.writeFileSync(path.join(home, 'other.txt'), 'secret');
+            swapBeforeOpen(() => fs.renameSync(path.join(home, 'other.txt'), file));
+            const s3Client = putClient();
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+            expect(reply).toMatchObject({ success: false });
+            expect(reply.error).toContain('changed while it was being opened');
+            expect(s3Client.send).not.toHaveBeenCalled();
+        });
+
+        test('a link put in the path is not followed', async () => {
+            const file = path.join(home, 'data.txt');
+            const target = path.join(home, '.ssh-key');
+            fs.writeFileSync(file, 'public');
+            fs.writeFileSync(target, 'secret');
+            swapBeforeOpen(() => { fs.unlinkSync(file); fs.symlinkSync(target, file); });
+            const s3Client = putClient();
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+            expect(reply.success).toBe(false);
+            expect(s3Client.send).not.toHaveBeenCalled();
+        });
+
+        test('the content length is the size of the opened descriptor', async () => {
+            const file = path.join(home, 'grow.txt');
+            fs.writeFileSync(file, 'abc');
+            swapBeforeOpen(() => fs.appendFileSync(file, 'defgh'));
+            const s3Client = putClient();
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+            expect(reply).toMatchObject({ success: true, size: 8 });
+            expect(s3Client.send.mock.calls[0][0].input.ContentLength).toBe(8);
+        });
+
+        test('the stream reads from the checked descriptor, not from the path', async () => {
+            const file = path.join(home, 'data.txt');
+            fs.writeFileSync(file, 'abc');
+            const s3Client = mockS3({ PutObjectCommand: async ({ Body }) => {
+                fs.unlinkSync(file);
+                const chunks = [];
+                for await (const chunk of Body) chunks.push(chunk);
+                return { ETag: Buffer.concat(chunks).toString() };
+            } });
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+            expect(reply).toMatchObject({ success: true, etag: 'abc' });
+        });
+    });
+
     test('exactly one of content and file_path is required', async () => {
         const s3Client = putClient();
         const tool = register('putObject', { s3Client, homeDir: home });
