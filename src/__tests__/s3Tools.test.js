@@ -152,13 +152,22 @@ describe('head_object', () => {
 describe('get_object', () => {
     const head = (over = {}) => ({ ContentLength: 5, ContentType: 'text/markdown', ...over });
 
-    function client({ headReply, bytes }) {
+    function client({ headReply, bytes, getReply = {} }) {
         return mockS3({
             HeadObjectCommand: () => headReply,
-            // Like S3 and the Relayer: a Range on an empty object is refused with 416.
+            // Like S3 and the Relayer: a Range on an empty object is refused with 416, and a
+            // ranged GET answers with its own type, ETag and a ContentRange carrying the total.
             GetObjectCommand: ({ Range }) => {
                 if (Range && bytes.length === 0) throw s3Error('InvalidRange', 416, 'The requested range is not satisfiable');
-                return { Body: body(bytes) };
+                const sent = bytes.subarray(0, MIB + 1);
+                return {
+                    Body: body(bytes),
+                    ContentType: headReply.ContentType,
+                    ETag: headReply.ETag,
+                    ContentLength: sent.length,
+                    ContentRange: `bytes 0-${sent.length - 1}/${bytes.length}`,
+                    ...getReply,
+                };
             },
         });
     }
@@ -197,8 +206,31 @@ describe('get_object', () => {
     test('a body larger than the head said is not returned', async () => {
         const s3Client = client({ headReply: head({ ContentLength: 10 }), bytes: Buffer.alloc(MIB + 5, 97) });
         const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
-        expect(reply).toMatchObject({ inline: false, size: null, size_at_least: MIB + 1 });
+        // The GET's ContentRange states the real total, so the stale HEAD size is replaced.
+        expect(reply).toMatchObject({ inline: false, size: MIB + 5 });
         expect(reply).not.toHaveProperty('content');
+    });
+
+    test('the returned content carries the GET response size, type and ETag, not the stale HEAD values', async () => {
+        const s3Client = client({
+            headReply: head({ ContentLength: 999, ContentType: 'text/plain', ETag: '"old"' }),
+            bytes: Buffer.from('hello'),
+            getReply: { ContentType: 'text/markdown', ETag: '"new"', ContentLength: 5, ContentRange: 'bytes 0-4/5' },
+        });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.md' });
+        expect(reply).toMatchObject({ inline: true, content: 'hello', size: 5, content_type: 'text/markdown', etag: '"new"' });
+    });
+
+    test('the size comes from the ContentRange total, not the length of the ranged body', async () => {
+        const s3Client = client({ headReply: head({ ContentLength: 3 }), bytes: Buffer.from('abc'), getReply: { ContentLength: 3, ContentRange: 'bytes 0-2/42' } });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply.size).toBe(42);
+    });
+
+    test('a 416 clears the type, ETag and time that the GET cannot establish', async () => {
+        const s3Client = client({ headReply: head({ ContentLength: undefined, ETag: '"old"', LastModified: new Date(0) }), bytes: Buffer.alloc(0) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'empty.txt' });
+        expect(reply).toMatchObject({ inline: true, content: '', size: 0, content_type: null, etag: null, last_modified: null });
     });
 
     test('an empty object is returned as empty text without a ranged GET', async () => {

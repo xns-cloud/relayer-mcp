@@ -31,6 +31,14 @@ function decodeUtf8(bytes) {
     }
 }
 
+/** The object's full size as the GET response states it: the ContentRange total, else the body length. */
+function sizeFromGet(resp) {
+    const match = typeof resp.ContentRange === 'string' ? /\/(\d+)\s*$/.exec(resp.ContentRange) : null;
+    if (match) return Number(match[1]);
+    if (!resp.ContentRange && Number.isInteger(resp.ContentLength)) return resp.ContentLength;
+    return null;
+}
+
 /** Read at most `limit` bytes of a response body; a stream is destroyed once it passes the limit. */
 async function readCapped(bodyStream, limit) {
     if (typeof bodyStream[Symbol.asyncIterator] !== 'function') {
@@ -105,21 +113,32 @@ module.exports = function registerGetObject(server, options = {}) {
                     resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${MAX_INLINE_BYTES}` }));
                 } catch (err) {
                     // No size from HEAD and a range S3 cannot satisfy: the object is empty.
+                    // The GET cannot establish a type, ETag or time, so those are cleared
+                    // rather than reported from the earlier HEAD.
                     if (err?.$metadata?.httpStatusCode === 416 || err?.name === 'InvalidRange') {
-                        return jsonResult({ success: true, inline: true, ...meta, content: '' });
+                        return jsonResult({ success: true, inline: true, ...meta, size: 0, content_type: null, last_modified: null, etag: null, content: '' });
                     }
                     throw err;
                 }
+                // Describe the content actually returned, not the HEAD that came before it.
+                const got = {
+                    ...meta,
+                    size: sizeFromGet(resp),
+                    content_type: resp.ContentType || null,
+                    last_modified: resp.LastModified ? new Date(resp.LastModified).toISOString() : null,
+                    etag: resp.ETag || null,
+                };
                 const bytes = await readCapped(resp.Body, MAX_INLINE_BYTES + 1);
                 if (bytes.length > MAX_INLINE_BYTES) {
                     // The size above was missing or stale: report only what is known.
-                    return jsonResult({ success: true, inline: false, ...meta, size: null, size_at_least: MAX_INLINE_BYTES + 1, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
+                    const total = got.size;
+                    return jsonResult({ success: true, inline: false, ...got, size: total, size_at_least: total === null ? MAX_INLINE_BYTES + 1 : undefined, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
                 }
                 const content = decodeUtf8(bytes);
                 if (content === null) {
-                    return jsonResult({ success: true, inline: false, ...meta, hint: 'The object is not valid UTF-8 text, so its content is not shown. Call presign_url with method GET for a download link.' });
+                    return jsonResult({ success: true, inline: false, ...got, hint: 'The object is not valid UTF-8 text, so its content is not shown. Call presign_url with method GET for a download link.' });
                 }
-                return jsonResult({ success: true, inline: true, ...meta, content });
+                return jsonResult({ success: true, inline: true, ...got, content });
             } catch (err) {
                 return failureResult('get_object', err);
             }
