@@ -490,6 +490,24 @@ describe('put_object', () => {
             expect(s3Client.send).not.toHaveBeenCalled();
         });
 
+        test('the file is opened non-blocking, and a FIFO swapped in is refused without hanging', async () => {
+            const file = path.join(home, 'data.txt');
+            fs.writeFileSync(file, 'public');
+            const flags = [];
+            const realOpen = fs.openSync;
+            jest.spyOn(fs, 'openSync').mockImplementation((p, f, ...rest) => {
+                fs.unlinkSync(file);
+                require('child_process').execFileSync('mkfifo', [file]);
+                flags.push(f);
+                return realOpen(p, f, ...rest);
+            });
+            const s3Client = putClient();
+            const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+            expect(flags[0] & fs.constants.O_NONBLOCK).toBe(fs.constants.O_NONBLOCK);
+            expect(reply.success).toBe(false);
+            expect(s3Client.send).not.toHaveBeenCalled();
+        }, 5000);
+
         test('a link put in the path is not followed', async () => {
             const file = path.join(home, 'data.txt');
             const target = path.join(home, '.ssh-key');

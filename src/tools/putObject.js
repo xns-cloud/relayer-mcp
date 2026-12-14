@@ -77,7 +77,9 @@ function openValidatedFile(file) {
     const changed = () => refusal('file_path changed while it was being opened, so it was not uploaded.');
     let fd;
     try {
-        fd = fs.openSync(file.real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+        // O_NONBLOCK: opening a FIFO swapped in at the path must not wait for a writer; the
+        // fstat check below then refuses it as not a regular file.
+        fd = fs.openSync(file.real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
     } catch {
         throw changed();
     }
