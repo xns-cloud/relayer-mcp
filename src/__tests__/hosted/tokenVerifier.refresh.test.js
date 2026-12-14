@@ -113,10 +113,22 @@ describe('hosted token verifier: key refresh rules', () => {
         expect(pulls).toBeLessThan(10);
     });
 
-    test('a key set whose bytes pass the cap with few characters is refused', async () => {
-        const text = JSON.stringify({ keys: [], pad: '€'.repeat(100000) }); // ~300 KB, 100 K characters
-        const verifier = makeVerifier(signer, { fetchImpl: async () => ({ status: 200, text: async () => text }) });
-        const error = await verifier.verifyAccessToken(signer.sign()).catch((err) => err);
-        expect(error.errorCode).toBe('server_error');
+    describe('the byte cap counts bytes, not characters', () => {
+        const padded = (characters) => JSON.stringify({ ...JSON.parse(signer.jwksBody), pad: '€'.repeat(characters) });
+
+        test('a valid key set padded past the cap in bytes, under it in characters, is refused', async () => {
+            const text = padded(100000); // about 300 KB of bytes, 100 K characters
+            expect(text.length).toBeLessThan(256 * 1024);
+            expect(Buffer.byteLength(text)).toBeGreaterThan(256 * 1024);
+            const verifier = makeVerifier(signer, { fetchImpl: async () => ({ status: 200, text: async () => text }) });
+            const error = await verifier.verifyAccessToken(signer.sign()).catch((err) => err);
+            expect(error.errorCode).toBe('server_error');
+        });
+
+        test('the same valid key set with smaller padding is accepted', async () => {
+            const text = padded(1000);
+            const verifier = makeVerifier(signer, { fetchImpl: async () => ({ status: 200, text: async () => text }) });
+            await expect(verifier.verifyAccessToken(signer.sign())).resolves.toMatchObject({ clientId: CLIENT_ID });
+        });
     });
 });
