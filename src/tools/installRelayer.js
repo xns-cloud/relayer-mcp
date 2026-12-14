@@ -161,6 +161,7 @@ function checkComposeUrl(url) {
     // Only plain DNS names and IP literals. Node accepts characters such as "{" in a
     // hostname that curl reads as syntax, so the host curl contacts could differ.
     if (!/^([a-z0-9-]+\.)*[a-z0-9-]+$|^\[[0-9a-f:.]+\]$/.test(hostname)) return { allowed: false, host: hostname };
+    // The compose runs as root: host.docker.internal is not accepted here.
     return { allowed: validateHostAllowlist(url).allowed, host: hostname };
 }
 
@@ -292,37 +293,28 @@ function errorResponse(error) {
 // socket is normally not mounted into it, so a missing daemon here is expected.
 const IN_CONTAINER_ENV = 'RELAYER_MCP_IN_CONTAINER';
 
-const IN_CONTAINER_SENTENCE = 'This MCP server is running inside a container, and the Docker daemon is not reachable from here (no /var/run/docker.sock, or no docker command), so nothing was written and nothing was started. install_relayer sets up the Relayer on the machine that runs this server, so run the Relayer on the host: call install_relayer from an MCP server started directly on the host (npx -y @xns-cloud/relayer-mcp@latest), or install the Relayer there yourself. From inside the container, verify_storage can reach that Relayer: pass relayer_ui_url as http://host.docker.internal:<ui_port> and endpoint as http://host.docker.internal:<s3_port>.';
+const IN_CONTAINER_SENTENCE = 'This MCP server is running inside a container, and the Docker daemon is not reachable from here (no /var/run/docker.sock, or no docker command), so nothing was written and nothing was started. install_relayer sets up the Relayer on the machine that runs this server, so run the Relayer on the host: call install_relayer, check_relayer_health and setup_cli_credentials from an MCP server started directly on the host (npx -y @xns-cloud/relayer-mcp@latest), or install the Relayer there yourself. Once it runs, verify_storage works from this container with the access keys setup_cli_credentials saved in ~/.xns/credentials on the host: pass access_key_id, secret_access_key and endpoint as http://host.docker.internal:<s3_port>. That needs the container started with --add-host=host.docker.internal:host-gateway, and a Relayer that listens on an address the host gateway reaches (not bind_address 127.0.0.1).';
 
 /**
- * True when `docker info` fails because there is no daemon to reach: the docker
- * command is absent (ENOENT) or the daemon refuses the connection. Any other
- * outcome returns false and the install carries on as before.
+ * One `docker info` call, classified once. Returns { denied, unreachable }:
+ * denied when the socket refuses this user's permissions; unreachable when there
+ * is no daemon to talk to (docker command absent, or the daemon refuses the
+ * connection). Any other outcome (success, a mock without docker()) is neither,
+ * and the install carries on; the later step reports its own cause.
  */
-async function daemonUnreachable(docker) {
-    if (!docker || typeof docker.docker !== 'function') return false;
+async function probeDocker(docker) {
+    const reachable = { denied: false, unreachable: false };
+    if (!docker || typeof docker.docker !== 'function') return reachable;
     try {
         await docker.docker(['info', '--format', '{{.ServerVersion}}']);
-        return false;
+        return reachable;
     } catch (err) {
         console.error(`[install_relayer] docker info preflight: ${err.message}`);
-        return err.code === 'ENOENT' || classifyDockerFailure(err)?.key === 'daemon_stopped';
-    }
-}
-
-/**
- * True when `docker info` is refused by the socket's permissions. Any other
- * outcome (success, daemon down, a mock without docker()) returns false and
- * the install carries on as before; the later step reports its own cause.
- */
-async function socketDenied(docker) {
-    if (!docker || typeof docker.docker !== 'function') return false;
-    try {
-        await docker.docker(['info', '--format', '{{.ServerVersion}}']);
-        return false;
-    } catch (err) {
-        console.error(`[install_relayer] docker info preflight: ${err.message}`);
-        return classifyDockerFailure(err)?.key === 'permission_denied';
+        const cause = classifyDockerFailure(err)?.key;
+        return {
+            denied: cause === 'permission_denied',
+            unreachable: err.code === 'ENOENT' || cause === 'daemon_stopped',
+        };
     }
 }
 
@@ -416,12 +408,13 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // A socket that refuses this user would make the existing-install
                 // lookup below read "no container" and the install fail later at
                 // compose up. Name the cause now, before anything is written.
-                if (await socketDenied(docker)) {
+                const dockerProbe = await probeDocker(docker);
+                if (dockerProbe.denied) {
                     return errorResponse(`Relayer installation failed: ${DOCKER_GROUP_SENTENCE}`);
                 }
 
                 // Inside a container with no reachable daemon: say what to do instead.
-                if (inContainer && await daemonUnreachable(docker)) {
+                if (inContainer && dockerProbe.unreachable) {
                     return errorResponse(`Relayer installation failed: ${IN_CONTAINER_SENTENCE}`);
                 }
 

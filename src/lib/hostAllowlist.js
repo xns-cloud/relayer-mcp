@@ -17,9 +17,13 @@
  * Rejects public/internet-routable hosts to prevent token forwarding.
  *
  * @param {string} urlString - A fully qualified URL
+ * @param {object} [options]
+ * @param {boolean} [options.allowContainerHost] - Also accept host.docker.internal (the
+ *   host as seen from inside a container). Off by default: only callers that send a
+ *   request to a Relayer opt in; anything that runs what it downloads must not.
  * @returns {{ allowed: boolean, reason?: string }}
  */
-function validateHostAllowlist(urlString) {
+function validateHostAllowlist(urlString, options = {}) {
     let parsed;
     try {
         parsed = new URL(urlString);
@@ -28,6 +32,7 @@ function validateHostAllowlist(urlString) {
     }
 
     const hostname = parsed.hostname.toLowerCase();
+    const containerNote = options.allowContainerHost === true ? ', host.docker.internal' : '';
 
     if (hostname === 'localhost' || hostname === '[::1]' || hostname === '::1') {
         return { allowed: true };
@@ -35,7 +40,7 @@ function validateHostAllowlist(urlString) {
 
     // The host machine as seen from inside a container. Exact name only:
     // 'host.docker.internal.example.com' and 'evilhost.docker.internal' stay refused.
-    if (hostname === 'host.docker.internal') {
+    if (options.allowContainerHost === true && hostname === 'host.docker.internal') {
         return { allowed: true };
     }
 
@@ -50,10 +55,10 @@ function validateHostAllowlist(urlString) {
         if (octets[0] === 10) return { allowed: true };
         if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return { allowed: true };
         if (octets[0] === 192 && octets[1] === 168) return { allowed: true };
-        return { allowed: false, reason: `Host ${hostname} is not a loopback or private-network address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, host.docker.internal, *.local` };
+        return { allowed: false, reason: `Host ${hostname} is not a loopback or private-network address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.local${containerNote}` };
     }
 
-    return { allowed: false, reason: `Host '${hostname}' is not a loopback, private-network, or .local address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, host.docker.internal, *.local` };
+    return { allowed: false, reason: `Host '${hostname}' is not a loopback, private-network, or .local address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.local${containerNote}` };
 }
 
 // A redirect on a token-bearing request would hand the token to the redirect target,

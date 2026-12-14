@@ -5,9 +5,13 @@
 ### Added
 
 - A `Dockerfile` that runs the server over stdio on `node:24-alpine` as a non-root user:
-  `docker run -i --rm <image>`. Listing the tools needs no Docker daemon and no network.
+  `docker run -i --rm --add-host=host.docker.internal:host-gateway <image>`. Listing the tools needs no
+  Docker daemon and no network.
 - `setup_cli_credentials` takes `s3_port`, for a Relayer installed with an `s3_port` other than 9000.
-- `host.docker.internal` (the host seen from inside a container) is an allowed Relayer host.
+- `verify_storage` accepts `host.docker.internal` (the host seen from inside a container) as the Relayer
+  host. On Linux Docker Engine the name resolves only with the `--add-host` flag above, and the Relayer
+  must listen on an address the host gateway reaches, not `bind_address` 127.0.0.1. `install_relayer`
+  still refuses it in `compose_url`.
 
 ### Changed
 
@@ -17,8 +21,9 @@
 ### Fixed
 
 - `setup_cli_credentials` saved port 9000 in the S3 endpoint whatever port the Relayer was installed on.
-- `install_relayer` run inside a container with no reachable Docker daemon stops with a plain message:
-  run the Relayer on the host and point `verify_storage` at it.
+- `install_relayer` run inside a container (this image, or any container with `/.dockerenv` or a
+  container-runtime cgroup) with no reachable Docker daemon stops with a plain message: run the Relayer
+  on the host, then use `verify_storage` with the access keys saved there.
 
 ## [0.16.0] — 2026-12-11
 

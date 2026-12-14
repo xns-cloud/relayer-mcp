@@ -7,8 +7,16 @@ describe('host.docker.internal', () => {
         'http://host.docker.internal:8888',
         'http://host.docker.internal',
         'https://HOST.DOCKER.INTERNAL:9000/path',
-    ])('is allowed: %s', (url) => {
-        expect(validateHostAllowlist(url)).toEqual({ allowed: true });
+    ])('is allowed when the caller opts in: %s', (url) => {
+        expect(validateHostAllowlist(url, { allowContainerHost: true })).toEqual({ allowed: true });
+    });
+
+    test.each([
+        'http://host.docker.internal:8888',
+        'http://host.docker.internal',
+    ])('is refused by default: %s', (url) => {
+        expect(validateHostAllowlist(url).allowed).toBe(false);
+        expect(validateHostAllowlist(url, { allowContainerHost: false }).allowed).toBe(false);
     });
 
     test.each([
@@ -22,11 +30,12 @@ describe('host.docker.internal', () => {
         'http://host-docker-internal',
         'http://hostxdocker.internal',
     ])('lookalike is refused: %s', (url) => {
-        expect(validateHostAllowlist(url).allowed).toBe(false);
+        expect(validateHostAllowlist(url, { allowContainerHost: true }).allowed).toBe(false);
     });
 
-    test('the refusal lists it among the allowed hosts', () => {
-        expect(validateHostAllowlist('http://example.com').reason).toContain('host.docker.internal');
+    test('the refusal lists it only when the caller opted in', () => {
+        expect(validateHostAllowlist('http://example.com', { allowContainerHost: true }).reason).toContain('host.docker.internal');
+        expect(validateHostAllowlist('http://example.com').reason).not.toContain('host.docker.internal');
     });
 });
 

@@ -105,3 +105,31 @@ describe('environmentProbe', () => {
         }
     });
 });
+
+describe('isInContainer', () => {
+    const { isInContainer } = require('../lib/environmentProbe');
+    const probeWith = (signals) => () => ({ ephemeral: signals.length >= 2, signals });
+
+    test('is true when the image flag is set', () => {
+        expect(isInContainer({ env: { RELAYER_MCP_IN_CONTAINER: '1' }, probe: probeWith([]) })).toBe(true);
+    });
+
+    test.each([
+        ['/.dockerenv exists'],
+        ['/proc/1/cgroup references a container runtime'],
+    ])('is true on the probe signal: %s', (signal) => {
+        expect(isInContainer({ env: {}, probe: probeWith([signal]) })).toBe(true);
+    });
+
+    test('is false with no flag and no container signal', () => {
+        expect(isInContainer({ env: {}, probe: probeWith([]) })).toBe(false);
+    });
+
+    test('the weak signals alone (PID 1, no systemd) do not count', () => {
+        expect(isInContainer({ env: {}, probe: probeWith(['Process is PID 1', 'systemd is absent']) })).toBe(false);
+    });
+
+    test('a flag other than 1 does not count', () => {
+        expect(isInContainer({ env: { RELAYER_MCP_IN_CONTAINER: '0' }, probe: probeWith([]) })).toBe(false);
+    });
+});

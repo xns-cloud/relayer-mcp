@@ -24,6 +24,8 @@ describe('install_relayer compose_url host limit', () => {
         ['a lookalike subdomain', 'https://releases.xns.tech.evil.example.org/c.yml', 'releases.xns.tech.evil.example.org'],
         ['a file URL on a remote host', 'file://evil.example.org/share/c.yml', 'evil.example.org'],
         ['an ftp URL', 'ftp://192.168.1.5/c.yml', '192.168.1.5'],
+        ['the container host name (the compose runs as root)', 'http://host.docker.internal/c.yml', 'host.docker.internal'],
+        ['the container host name over https with a port', 'https://host.docker.internal:8443/c.yml', 'host.docker.internal'],
     ])('%s is refused before anything is made, downloaded or composed', async (_label, url, host) => {
         const t = setup();
         const parsed = await t.run({ install_path: '/tmp/xns', compose_url: url });

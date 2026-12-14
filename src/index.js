@@ -24,11 +24,13 @@ const server = new McpServer({
     version: require('../package.json').version,
 }, { instructions: require('./lib/serverInstructions') });
 
+const { isInContainer } = require('./lib/environmentProbe');
+
 // Register all 15 tools
 require('./tools/checkPrerequisites')(server);
 require('./tools/startRegistration')(server);
 require('./tools/checkEmailVerified')(server);
-require('./tools/installRelayer')(server);
+require('./tools/installRelayer')(server, { inContainer: isInContainer() });
 require('./tools/checkRelayerHealth')(server);
 require('./tools/startClaim')(server);
 require('./tools/checkClaimStatus')(server);

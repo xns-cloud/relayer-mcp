@@ -1,6 +1,12 @@
-# Runs the MCP server over stdio:  docker run -i --rm <image>
+# Runs the MCP server over stdio:
+#   docker run -i --rm --add-host=host.docker.internal:host-gateway <image>
 # tools/list needs no Docker daemon and no network. install_relayer needs the
 # host's Docker daemon, which a container does not have, and says so.
+#
+# To reach a Relayer that runs on the host, use host.docker.internal. On Linux
+# Docker Engine the name resolves only with the --add-host flag above (Docker
+# Desktop adds it itself), and the Relayer must listen on an address the host
+# gateway reaches: a Relayer installed with bind_address 127.0.0.1 is not reachable.
 FROM node:24-alpine
 
 ENV NODE_ENV=production \
