@@ -69,12 +69,14 @@ function isUsableJwk(jwk) {
  * @param {string} options.resourceUrl   must appear in the token's aud
  * @param {string} options.clientId      must equal the token's azp
  * @param {typeof fetch} [options.fetchImpl]
+ * @param {(event:string, err:Error) => void} [options.logFailure]  server-side details of a failed key download
  * @param {() => number} [options.now]   milliseconds, injected for tests
  */
 function createTokenVerifier(options) {
     const { issuer, jwksUrl, resourceUrl, clientId } = options;
     const fetchImpl = options.fetchImpl || fetch;
     const now = options.now || Date.now;
+    const logFailure = options.logFailure || (() => {});
     let keys = new Map();
     let fetchedAt = 0;
     let attemptedAt = -Infinity;
@@ -85,27 +87,28 @@ function createTokenVerifier(options) {
         let response;
         try {
             response = await fetchImpl(jwksUrl, { redirect: 'manual', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(JWKS_TIMEOUT_MS) });
-        } catch {
-            throw new KeyLoadError('fetch failed');
+        } catch (err) {
+            throw new KeyLoadError('fetch failed', { cause: err });
         }
         if (response.status !== 200) throw new KeyLoadError('bad status');
         let set;
         try {
             set = JSON.parse(await readBodyCapped(response, JWKS_MAX_BYTES));
-        } catch {
-            throw new KeyLoadError('unreadable');
+        } catch (err) {
+            throw new KeyLoadError('unreadable', { cause: err });
         }
         if (!set || !Array.isArray(set.keys)) throw new KeyLoadError('invalid key set');
         const loaded = new Map();
+        const skipped = [];
         for (const jwk of set.keys) {
             if (!isUsableJwk(jwk)) continue;
             try {
                 loaded.set(jwk.kid, crypto.createPublicKey({ key: jwk, format: 'jwk' }));
-            } catch {
-                continue;
+            } catch (err) {
+                skipped.push(err);
             }
         }
-        if (loaded.size === 0) throw new KeyLoadError('no usable keys');
+        if (loaded.size === 0) throw new KeyLoadError('no usable keys', { cause: skipped[0] });
         return loaded;
     }
 
@@ -117,6 +120,7 @@ function createTokenVerifier(options) {
             lastAttemptFailed = false;
         }, (err) => {
             lastAttemptFailed = true;
+            logFailure('jwks_load_failed', err);
             throw err;
         }).finally(() => { inFlight = null; });
         return inFlight;

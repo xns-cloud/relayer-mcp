@@ -36,4 +36,52 @@ function createRequestLogger(write = (line) => process.stdout.write(`${line}\n`)
     };
 }
 
-module.exports = { createRequestLogger, hashSub, methodLabel };
+const MAX_CAUSE_DEPTH = 4;
+const MAX_STACK_CHARS = 4000;
+const REDACTIONS = [
+    [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
+    [/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.?[A-Za-z0-9_-]*/g, '[redacted-token]'],
+    [/(https?:\/\/[^\s?#]*)[?#]\S*/gi, '$1'],
+];
+
+/** Removes bearer tokens, token-shaped strings and URL queries from text bound for the log. */
+function redact(text) {
+    let result = String(text);
+    for (const [pattern, replacement] of REDACTIONS) result = result.replace(pattern, replacement);
+    return result;
+}
+
+function describeError(err) {
+    const chain = [];
+    let current = err;
+    for (let depth = 0; current && depth < MAX_CAUSE_DEPTH; depth += 1) {
+        chain.push({
+            name: redact(current.name || 'Error'),
+            code: current.code === undefined ? undefined : redact(current.code),
+            message: redact(current.message === undefined ? current : current.message),
+        });
+        current = current.cause;
+    }
+    const stack = err && typeof err.stack === 'string' ? redact(err.stack).slice(0, MAX_STACK_CHARS) : undefined;
+    return { chain, stack };
+}
+
+/**
+ * Server-side diagnostics for failures whose client answer is generic: one JSON line with the
+ * error chain (name, code, message of the error and each cause) and the stack, with bearer
+ * tokens, token-shaped strings and URL queries removed. Callers never pass tokens or request
+ * bodies; the redaction is a second guard, not the first.
+ *
+ * @param {(line:string) => void} write
+ */
+function createDiagnosticLogger(write = (line) => process.stderr.write(`${line}\n`)) {
+    return function logFailure(event, err) {
+        try {
+            write(JSON.stringify({ time: new Date().toISOString(), event, ...describeError(err) }));
+        } catch {
+            // Logging must never turn a handled failure into a new one.
+        }
+    };
+}
+
+module.exports = { createRequestLogger, createDiagnosticLogger, redact, hashSub, methodLabel };

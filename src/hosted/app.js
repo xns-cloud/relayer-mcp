@@ -4,7 +4,7 @@ const express = require('express');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { requireBearerAuth } = require('@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js');
-const { createRequestLogger, methodLabel } = require('./logger');
+const { createRequestLogger, createDiagnosticLogger, methodLabel } = require('./logger');
 const { createConsoleClient } = require('./consoleClient');
 const { failureResult } = require('./tools/results');
 const pkg = require('../../package.json');
@@ -27,7 +27,7 @@ function metadataPathFor(resourceUrl) {
 
 // Wraps registerTool so each call records which tool ran and how it ended, for the one log
 // line per request, and so an unexpected throw becomes a plain tool error without detail.
-function instrument(server, meta) {
+function instrument(server, meta, logFailure) {
     return {
         registerTool(name, config, handler) {
             return server.registerTool(name, config, async (...args) => {
@@ -36,8 +36,9 @@ function instrument(server, meta) {
                     const result = await handler(...args);
                     meta.outcome = result && result.isError ? 'tool_error' : 'ok';
                     return result;
-                } catch {
+                } catch (err) {
                     meta.outcome = 'error';
+                    logFailure(`tool_failed:${name}`, err);
                     return failureResult('The tool failed unexpectedly. Try again later.');
                 }
             });
@@ -53,16 +54,18 @@ function instrument(server, meta) {
  * @param {object} options.config           from loadConfig
  * @param {{verifyAccessToken: Function}} options.verifier
  * @param {(line:string) => void} [options.logWrite]
+ * @param {(line:string) => void} [options.diagnosticWrite]  server-side failure details (stderr by default)
  * @param {typeof fetch} [options.fetchImpl]  injected fetch for the account service (tests)
  * @param {object} [options.toolOptions]      injected lookup/request/data dirs (tests)
  */
-function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) {
+function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, toolOptions = {} }) {
     // Read the data files now, once, and fail at start-up if one is missing.
     require('./tools/estimateStorageCost').loadData(toolOptions.dataDir);
     require('./tools/getRelayerSetupBundle').loadCloudInit(toolOptions.dataDir);
     const app = express();
     app.disable('x-powered-by');
     const logRequest = createRequestLogger(logWrite);
+    const logFailure = createDiagnosticLogger(diagnosticWrite);
     const consoleClient = createConsoleClient({ baseUrl: config.consoleBaseUrl, fetchImpl });
     const metadataPath = metadataPathFor(config.resourceUrl);
     const metadataUrl = new URL(metadataPath, config.resourceUrl).href;
@@ -85,7 +88,7 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
 
     function buildServer(meta) {
         const server = new McpServer({ name: pkg.mcpName, version: pkg.version }, { instructions: SERVER_INSTRUCTIONS });
-        const registrar = instrument(server, meta);
+        const registrar = instrument(server, meta, logFailure);
         for (const register of TOOL_MODULES) register(registrar, { consoleClient, ...toolOptions });
         return server;
     }
@@ -126,8 +129,9 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
         try {
             await server.connect(transport);
             await transport.handleRequest(req, res, req.body);
-        } catch {
+        } catch (err) {
             req.mcpMeta.outcome = 'error';
+            logFailure('request_failed', err);
             if (!res.headersSent) {
                 res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
             }
@@ -141,8 +145,9 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
 
     // Body parse failures and anything else: a plain answer, never a stack trace.
     app.use((err, _req, res, next) => {
-        if (res.headersSent) return next(err);
         const status = err && err.status >= 400 && err.status < 500 ? err.status : 500;
+        if (status === 500) logFailure('unhandled_error', err);
+        if (res.headersSent) return next(err);
         return res.status(status).json({ jsonrpc: '2.0', error: { code: status === 500 ? -32603 : -32700, message: status === 500 ? 'Internal server error' : 'Request could not be read' }, id: null });
     });
 

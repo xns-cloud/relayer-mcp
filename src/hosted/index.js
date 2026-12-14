@@ -14,6 +14,7 @@ if (!nodeCheck.ok) {
 const { loadConfig } = require('./config');
 const { createTokenVerifier } = require('./tokenVerifier');
 const { createApp } = require('./app');
+const { createDiagnosticLogger } = require('./logger');
 
 function main() {
     let config;
@@ -28,6 +29,7 @@ function main() {
         jwksUrl: config.jwksUrl,
         resourceUrl: config.resourceUrl,
         clientId: config.clientId,
+        logFailure: createDiagnosticLogger(),
     });
     const app = createApp({ config, verifier });
     const server = app.listen(config.port, () => {
