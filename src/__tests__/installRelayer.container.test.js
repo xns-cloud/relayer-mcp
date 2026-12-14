@@ -13,7 +13,7 @@ const DAEMON_DOWN = 'Cannot connect to the Docker daemon at unix:///var/run/dock
 
 // `info` fails the way the real CLI does: ENOENT when the docker command is absent,
 // otherwise the daemon-down text on stderr.
-function build({ inContainer, infoFailure, containerProbed, socketExists, env }) {
+function build({ inContainer, infoFailure, containerProbed, socketExists, env, contextEndpoint = 'unix:///var/run/docker.sock' }) {
     const dockerExec = jest.fn((cmd, args, opts, cb) => {
         if (args[0] === 'info' && infoFailure === 'no-cli') {
             const err = new Error('spawn docker ENOENT');
@@ -36,7 +36,7 @@ function build({ inContainer, infoFailure, containerProbed, socketExists, env })
             err.code = 1;
             return cb(err, '', DAEMON_DOWN);
         }
-        if (args[0] === 'context') return cb(null, 'unix:///var/run/docker.sock\n', '');
+        if (args[0] === 'context') return cb(null, `${contextEndpoint}\n`, '');
         return cb(null, args[0] === 'info' ? '27.3.1\n' : '', '');
     });
     const fs = {
@@ -191,6 +191,22 @@ describe('install_relayer in a container guessed from the environment probe', ()
         const { parsed } = await ctx.run();
 
         expect(parsed.error).toContain(START_DOCKER);
+    });
+
+    test('the active Docker context names a rootless socket that exists: start-docker advice', async () => {
+        const socketExists = jest.fn((p) => p === '/run/user/1000/docker.sock');
+        const ctx = build(probed({ infoFailure: 'daemon-down', socketExists, contextEndpoint: 'unix:///run/user/1000/docker.sock' }));
+        const { parsed } = await ctx.run();
+
+        expect(socketExists).toHaveBeenCalledWith('/run/user/1000/docker.sock');
+        expect(parsed.error).toContain(START_DOCKER);
+    });
+
+    test('the active Docker context names a socket that is missing: host advice that names that socket', async () => {
+        const ctx = build(probed({ infoFailure: 'daemon-down', socketExists: () => false, contextEndpoint: 'unix:///run/user/1000/docker.sock' }));
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain('(no /run/user/1000/docker.sock)');
     });
 
     test('the image flag is certain: host advice even when the socket file exists', async () => {

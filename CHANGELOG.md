@@ -21,9 +21,11 @@
 ### Fixed
 
 - `setup_cli_credentials` saved port 9000 in the S3 endpoint whatever port the Relayer was installed on.
-- `install_relayer` run inside a container (this image, or any container with `/.dockerenv` or a
-  container-runtime cgroup) with no reachable Docker daemon stops with a plain message: run the Relayer
-  on the host, then use `verify_storage` with the access keys saved there.
+- `install_relayer` run inside this image (`RELAYER_MCP_IN_CONTAINER=1`) with no reachable Docker daemon
+  stops with a plain message: run the Relayer on the host, then use `verify_storage` with the access keys
+  saved there. A container detected only from `/.dockerenv` or a container-runtime cgroup gets this message
+  only when the `docker` command is missing, or when the daemon is down and its Docker socket (from
+  `DOCKER_HOST` or the active Docker context) is absent.
 
 ## [0.16.0] — 2026-12-11
 

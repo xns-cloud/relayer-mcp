@@ -301,15 +301,16 @@ function inContainerSentence(why) {
 }
 
 /**
- * True when the Docker endpoint this process would use has no socket file. A
- * DOCKER_HOST that is not a unix:// path (tcp, ssh) is an endpoint that exists
- * as far as this check can tell, so it is never "absent".
+ * The socket path of the Docker endpoint this process would use, when that path
+ * is missing; otherwise null. DOCKER_HOST wins, then the active Docker context's
+ * endpoint, then the default socket. An endpoint that is not a unix:// path (tcp,
+ * ssh) exists as far as this check can tell, so it is never "absent".
  */
-function dockerSocketAbsent(env, socketExists) {
-    const configured = env.DOCKER_HOST;
-    if (configured && !configured.startsWith('unix://')) return false;
-    const socketPath = configured ? configured.slice('unix://'.length) : DOCKER_SOCKET_PATH;
-    return !socketExists(socketPath);
+function absentDockerSocket(env, socketExists, contextEndpoint) {
+    const selected = env.DOCKER_HOST || contextEndpoint || null;
+    if (selected && !selected.startsWith('unix://')) return null;
+    const socketPath = selected ? selected.slice('unix://'.length) : DOCKER_SOCKET_PATH;
+    return socketExists(socketPath) ? null : socketPath;
 }
 
 /**
@@ -327,8 +328,8 @@ function hostAdviceReason({ certain, probed, probe, socketAbsent }) {
     if (certain) return probe.noCli ? 'no docker command' : 'the Docker daemon refused the connection';
     if (!probed) return null;
     if (probe.noCli) return 'no docker command';
-    if (socketAbsent()) return `no ${DOCKER_SOCKET_PATH}`;
-    return null;
+    const absent = socketAbsent();
+    return absent ? `no ${absent}` : null;
 }
 
 /**
@@ -460,7 +461,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     certain: inContainer,
                     probed: containerProbed,
                     probe: dockerProbe,
-                    socketAbsent: () => dockerSocketAbsent(env, socketExists),
+                    socketAbsent: () => absentDockerSocket(env, socketExists, dockerHost.endpoint),
                 });
                 if (hostAdvice) {
                     return errorResponse(`Relayer installation failed: ${inContainerSentence(hostAdvice)}`);
