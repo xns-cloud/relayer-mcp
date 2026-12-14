@@ -6,6 +6,8 @@ const net = require('net');
 // The hosted connector may only probe public internet hosts. This is the opposite of the local
 // allowlist (src/lib/hostAllowlist.js), which permits only loopback, private and .local hosts.
 
+const DNS_TIMEOUT_MS = 3000;
+
 const IPV4_BLOCKED = [
     ['0.0.0.0', 8, 'unspecified'],
     ['10.0.0.0', 8, 'private'],
@@ -113,7 +115,7 @@ function parsePublicHttpsUrl(rawUrl) {
  * returns one public and one private record is refused. Returns the address to connect to.
  *
  * @param {{hostname:string, literalIp:string|null}} target
- * @param {{lookup?: Function}} [options] injected resolver (tests)
+ * @param {{lookup?: Function, timeoutMs?: number}} [options] injected resolver and time cap (tests)
  * @returns {Promise<{address:string, family:number, all:string[]}>}
  */
 async function resolvePublicAddress(target, options = {}) {
@@ -122,10 +124,17 @@ async function resolvePublicAddress(target, options = {}) {
     if (target.literalIp) {
         answers = [{ address: target.literalIp, family: net.isIPv6(target.literalIp) ? 6 : 4 }];
     } else {
+        // getaddrinfo runs on the shared thread pool, so a slow name must not wait for ever.
+        let timer;
+        const timedOut = new Promise((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('lookup timed out')), options.timeoutMs ?? DNS_TIMEOUT_MS);
+        });
         try {
-            answers = await lookup(target.hostname, { all: true, verbatim: true });
+            answers = await Promise.race([lookup(target.hostname, { all: true, verbatim: true }), timedOut]);
         } catch {
-            throw new EndpointRefused('The host name did not resolve.');
+            throw new EndpointRefused('The host name did not resolve in time.');
+        } finally {
+            clearTimeout(timer);
         }
     }
     if (!Array.isArray(answers) || answers.length === 0) throw new EndpointRefused('The host name did not resolve.');

@@ -38,7 +38,7 @@ function fakeRequest(answers) {
 
 const NEVER = () => { throw new Error('the network must not be touched'); };
 
-describe('diagnose_relayer_endpoint: addresses that must be refused (T7)', () => {
+describe('diagnose_relayer_endpoint: addresses that must be refused', () => {
     const refusedLiterals = [
         '127.0.0.1', '127.1.2.3', '0.0.0.0', '10.20.30.44', '10.0.0.1', '172.16.5.5', '172.31.255.255',
         '192.168.1.1', '169.254.169.254', '169.254.0.1', '100.64.0.1', '100.127.255.255', '100.100.100.200',
@@ -94,6 +94,32 @@ describe('diagnose_relayer_endpoint: addresses that must be refused (T7)', () =>
         expect(calls).toHaveLength(0);
     });
 
+    test('a name that resolves too slowly is refused without a request', async () => {
+        const { request, calls } = fakeRequest([]);
+        const lookup = () => new Promise(() => {});
+        const result = await captureTool({ lookup, request, dnsTimeoutMs: 30 })({ url: 'https://slow.example.com/' });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toMatch(/in time/);
+        expect(calls).toHaveLength(0);
+    });
+
+    test('a connection failure gives the model a fixed sentence and puts the raw error on stderr only', async () => {
+        const logged = [];
+        const request = () => {
+            const req = new EventEmitter();
+            req.destroy = () => {};
+            req.end = () => req.emit('error', Object.assign(new Error('connect ECONNREFUSED 93.184.216.34:443'), { code: 'ECONNREFUSED' }));
+            return req;
+        };
+        const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        const result = await captureTool({ lookup, request, logError: (line) => logged.push(line) })({ url: 'https://relayer.example.com/' });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toBe('The endpoint could not be checked: the connection was refused.');
+        expect(result.content[0].text).not.toContain('93.184.216.34');
+        expect(logged.join('')).toContain('ECONNREFUSED');
+        expect(logged.join('')).not.toContain('relayer.example.com');
+    });
+
     test('a name that does not resolve is refused without a request', async () => {
         const { request, calls } = fakeRequest([]);
         const lookup = async () => { throw new Error('ENOTFOUND'); };
@@ -124,8 +150,8 @@ describe('diagnose_relayer_endpoint: a public Relayer', () => {
             expect(call.port).toBe(9443);
             expect(call.path).not.toContain('x=1');
             let pinned;
-            call.lookup('relayer.example.com', {}, (_err, address, family) => { pinned = { address, family }; });
-            expect(pinned).toEqual({ address: '93.184.216.34', family: 4 });
+            call.lookup('relayer.example.com', { all: true }, (_err, addresses) => { pinned = addresses; });
+            expect(pinned).toEqual([{ address: '93.184.216.34', family: 4 }]);
         }
     });
 

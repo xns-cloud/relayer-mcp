@@ -5,6 +5,10 @@ const https = require('https');
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_BODY_BYTES = 64 * 1024;
 
+function requestError(message, code) {
+    return Object.assign(new Error(message), { code });
+}
+
 /**
  * One https request to an address that was already screened. The connection goes to that
  * address (the lookup hook returns it), while the TLS name, SNI and Host header stay the
@@ -23,9 +27,7 @@ const MAX_BODY_BYTES = 64 * 1024;
  * @param {Function} [options.request]    injected https.request (tests)
  * @param {number} [options.timeoutMs]
  * @param {number} [options.maxBytes]
- * @returns {Promise<{status:number, contentType:string, body:string, truncated:boolean,
- *                    tls:{authorized:boolean, authorizationError:string|null, protocol:string|null,
- *                         subject:string|null, issuer:string|null, validTo:string|null, daysRemaining:number|null}}>}
+ * @returns {Promise<{status:number, contentType:string, body:string, truncated:boolean, tls:object}>}
  */
 function pinnedRequest(options) {
     const request = options.request || https.request;
@@ -41,39 +43,58 @@ function pinnedRequest(options) {
             servername: options.hostname,
             rejectUnauthorized: false,
             agent: false,
-            lookup: (_host, _opts, callback) => callback(null, options.address, options.family),
+            // Node 24 asks for every address (all: true) and expects a list back; older
+            // callers expect one address. Answer in the shape that was asked for.
+            lookup: (_host, lookupOptions, callback) => {
+                if (lookupOptions && lookupOptions.all) {
+                    callback(null, [{ address: options.address, family: options.family }]);
+                    return;
+                }
+                callback(null, options.address, options.family);
+            },
             headers: { 'User-Agent': 'xns-mcp-diagnose', Accept: '*/*', 'Content-Length': 0 },
             timeout: timeoutMs,
             // The idle timeout above does not stop a slow trickle; this caps the whole request.
             signal: AbortSignal.timeout(timeoutMs * 2),
         }, (res) => {
+            // Read the certificate now: a socket destroyed on the size cap has none to give.
+            const tls = describeTls(res.socket);
             const chunks = [];
             let received = 0;
             let truncated = false;
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                resolve({
+                    status: res.statusCode,
+                    contentType: String(res.headers['content-type'] || ''),
+                    body: Buffer.concat(chunks).toString('utf8'),
+                    truncated,
+                    tls,
+                });
+            };
             res.on('data', (chunk) => {
                 if (truncated) return;
                 received += chunk.length;
                 if (received > maxBytes) {
                     truncated = true;
                     chunks.push(chunk.subarray(0, chunk.length - (received - maxBytes)));
+                    finish();
                     res.destroy();
                     return;
                 }
                 chunks.push(chunk);
             });
-            const finish = () => resolve({
-                status: res.statusCode,
-                contentType: String(res.headers['content-type'] || ''),
-                body: Buffer.concat(chunks).toString('utf8'),
-                truncated,
-                tls: describeTls(res.socket),
-            });
             res.on('end', finish);
-            res.on('close', () => { if (truncated) finish(); });
-            res.on('error', () => { if (truncated) finish(); else reject(new Error('The response was cut off.')); });
+            res.on('error', () => {
+                if (settled) return;
+                settled = true;
+                reject(requestError('The response was cut off.', 'ECONNRESET'));
+            });
         });
-        req.on('timeout', () => req.destroy(new Error('The request timed out.')));
-        req.on('error', (err) => reject(new Error(err.message || 'The request failed.')));
+        req.on('timeout', () => req.destroy(requestError('The request timed out.', 'ETIMEDOUT')));
+        req.on('error', (err) => reject(requestError(err.message || 'The request failed.', err.code || (err.name === 'AbortError' ? 'ETIMEDOUT' : undefined))));
         req.end();
     });
 }

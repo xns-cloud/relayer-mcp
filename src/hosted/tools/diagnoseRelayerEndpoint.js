@@ -33,6 +33,16 @@ function stsVerdict(result) {
     return { status: result.status, answers: clientError && code !== null && !notSupported, errorCode: code };
 }
 
+function describeFailure(err) {
+    const code = String(err && err.code ? err.code : '');
+    if (code === 'ECONNREFUSED') return 'the connection was refused.';
+    if (code === 'ETIMEDOUT' || code === 'ABORT_ERR') return 'it did not answer in time.';
+    if (code === 'ECONNRESET' || code === 'EPIPE') return 'the connection was closed early.';
+    if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return 'the host could not be reached.';
+    if (code.startsWith('ERR_TLS') || code.startsWith('ERR_SSL') || code === 'EPROTO') return 'the TLS handshake failed.';
+    return 'the connection failed.';
+}
+
 /**
  * Tool: diagnose_relayer_endpoint. Public https only. The host name is resolved first, every
  * address must be public, and the connection goes to that resolved address.
@@ -40,6 +50,8 @@ function stsVerdict(result) {
 module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) {
     const lookup = options.lookup;
     const request = options.request;
+    const dnsTimeoutMs = options.dnsTimeoutMs;
+    const logError = options.logError || ((line) => process.stderr.write(`${line}\n`));
 
     server.registerTool(
         'diagnose_relayer_endpoint',
@@ -54,7 +66,7 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
         async ({ url }) => {
             try {
                 const target = parsePublicHttpsUrl(url);
-                const resolved = await resolvePublicAddress(target, { lookup });
+                const resolved = await resolvePublicAddress(target, { lookup, timeoutMs: dnsTimeoutMs });
                 const base = { hostname: target.hostname, port: target.port, address: resolved.address, family: resolved.family, request };
                 const root = await pinnedRequest({ ...base, method: 'GET', path: '/' });
                 const sts = await pinnedRequest({ ...base, method: 'POST', path: STS_PATH });
@@ -69,7 +81,10 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                 });
             } catch (err) {
                 if (err instanceof EndpointRefused) return failureResult(err.message);
-                return failureResult(`The endpoint could not be reached: ${err.message}`);
+                // The raw error goes to stderr (code and message only, never the URL); the
+                // caller gets one of a few fixed sentences.
+                logError(`diagnose_relayer_endpoint failed: code=${err.code || 'none'} message=${err.message}`);
+                return failureResult(`The endpoint could not be checked: ${describeFailure(err)}`);
             }
         }
     );
