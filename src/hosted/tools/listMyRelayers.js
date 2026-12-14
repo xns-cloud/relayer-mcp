@@ -19,7 +19,7 @@ function shapeRelayer(row) {
     let state = installationState || 'active';
     if (revokedAt) state = 'revoked';
     return {
-        id: row && row.id !== undefined ? String(row.id) : null,
+        id: row == null || row.id == null ? null : String(row.id),
         label: textOrNull(row && row.label),
         state,
         createdAt: textOrNull(row && row.created_at),

@@ -57,6 +57,9 @@ function instrument(server, meta) {
  * @param {object} [options.toolOptions]      injected lookup/request/data dirs (tests)
  */
 function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) {
+    // Read the data files now, once, and fail at start-up if one is missing.
+    require('./tools/estimateStorageCost').loadData(toolOptions.dataDir);
+    require('./tools/getRelayerSetupBundle').loadCloudInit(toolOptions.dataDir);
     const app = express();
     app.disable('x-powered-by');
     const logRequest = createRequestLogger(logWrite);
@@ -93,10 +96,13 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
     function logEachRequest(req, res, next) {
         const startedAt = process.hrtime.bigint();
         req.mcpMeta = { tool: null, outcome: null };
-        res.on('finish', () => {
+        // 'close' fires for every request, including one the client abandoned.
+        res.on('close', () => {
             const meta = req.mcpMeta;
             const sub = req.auth && req.auth.extra ? req.auth.extra.sub : undefined;
-            const outcome = meta.outcome || (res.statusCode < 400 ? 'ok' : `http_${res.statusCode}`);
+            let outcome = meta.outcome;
+            if (!outcome) outcome = res.statusCode < 400 ? 'ok' : `http_${res.statusCode}`;
+            if (!meta.outcome && !res.writableFinished) outcome = 'aborted';
             logRequest({
                 tool: meta.tool || methodLabel(req.body),
                 sub,
@@ -107,7 +113,7 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
         next();
     }
 
-    app.use(resourcePath, parseJson, logEachRequest, requireAuth);
+    app.use(resourcePath, logEachRequest, parseJson, requireAuth);
 
     app.post(resourcePath, async (req, res) => {
         const server = buildServer(req.mcpMeta);

@@ -7,7 +7,7 @@ const registerEstimate = require('../../hosted/tools/estimateStorageCost');
 const dataDir = path.join(__dirname, '..', '..', 'hosted', 'data');
 const data = { pricing: loadJson(dataDir, 'pricing.json'), competitors: loadJson(dataDir, 'competitors.json') };
 
-describe('estimate_storage_cost price math (T8)', () => {
+describe('estimate_storage_cost price math', () => {
     test.each([
         [1, 6, 12],
         [5, 30, 60],
@@ -40,6 +40,18 @@ describe('estimate_storage_cost price math (T8)', () => {
         expect(aws.downloadsUsd).toBe(83.16);
         expect(result.competitors.find((vendor) => vendor.name === 'Tigris').downloadsUsd).toBe(0);
         expect(result.competitors.find((vendor) => vendor.name === 'Wasabi').note).toMatch(/limit or suspend/);
+    });
+
+    test('downloads above the $6 allowance are flagged, not silently priced at storage only', () => {
+        const heavy = estimate(data, 2, 5);
+        expect(heavy.plans.six.coversRequestedDownloads).toBe(false);
+        expect(heavy.plans.six.downloadsOverAllowanceTb).toBe(3);
+        expect(heavy.plans.twelve.coversRequestedDownloads).toBeUndefined();
+        expect(heavy.notes[0]).toMatch(/above the \$6 plan/);
+        const light = estimate(data, 2, 2);
+        expect(light.plans.six.coversRequestedDownloads).toBe(true);
+        expect(light.plans.six.downloadsOverAllowanceTb).toBeUndefined();
+        expect(light.notes.some((note) => /above the \$6 plan/.test(note))).toBe(false);
     });
 
     test('the $6 plan allows downloads up to the data stored', () => {

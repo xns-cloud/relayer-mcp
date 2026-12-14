@@ -31,13 +31,20 @@ function localSteps() {
     ];
 }
 
+const cloudInitCache = new Map();
+function loadCloudInit(dataDir = DATA_DIR) {
+    if (!cloudInitCache.has(dataDir)) {
+        cloudInitCache.set(dataDir, fs.readFileSync(path.join(dataDir, CLOUD_INIT_FILE), 'utf8'));
+    }
+    return cloudInitCache.get(dataDir);
+}
+
 /**
  * Tool: get_relayer_setup_bundle. Returns text to paste; it installs and contacts nothing.
  * The cloud-init text is a copy of the published quickstart template, returned unchanged.
  */
 module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
-    const dataDir = options.dataDir || DATA_DIR;
-    const cloudInit = fs.readFileSync(path.join(dataDir, CLOUD_INIT_FILE), 'utf8');
+    const cloudInit = loadCloudInit(options.dataDir || DATA_DIR);
 
     server.registerTool(
         'get_relayer_setup_bundle',
@@ -64,3 +71,4 @@ module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
 };
 
 module.exports.CLOUD_INIT_FILE = CLOUD_INIT_FILE;
+module.exports.loadCloudInit = loadCloudInit;

@@ -18,7 +18,7 @@ function shapeAccount(account) {
     const plan = account && typeof account.plan === 'object' && account.plan ? account.plan : {};
     const freeTier = account && typeof account.freeTier === 'object' && account.freeTier ? account.freeTier : {};
     return {
-        id: account && account.id !== undefined ? String(account.id) : null,
+        id: account == null || account.id == null ? null : String(account.id),
         name: textOrNull(account && account.name),
         plan: { id: textOrNull(plan.id), usdPerTb: numberOrNull(plan.usdPerTb) },
         chargesThisMonthUsd: numberOrNull(account && account.chargesThisMonthUsd),

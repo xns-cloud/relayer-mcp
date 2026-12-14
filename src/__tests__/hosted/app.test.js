@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { createApp } = require('../../hosted/app');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
@@ -35,7 +36,7 @@ describe('hosted app', () => {
         signer = await createSigner();
         const config = testConfig();
         const verifier = createTokenVerifier({
-            issuer: ISSUER, jwksUrl: config.jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID, keyResolver: signer.keyResolver,
+            issuer: ISSUER, jwksUrl: config.jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID, fetchImpl: signer.fetchImpl,
         });
         const app = createApp({ config, verifier, logWrite: (line) => logLines.push(line), fetchImpl: fakeConsole });
         await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
@@ -163,7 +164,7 @@ describe('hosted app', () => {
         expect(JSON.parse(result.content[0].text).userData).toBe(fs.readFileSync(CLOUD_INIT, 'utf8'));
     });
 
-    test('T10: two users calling at once never see each other\'s data', async () => {
+    test('two users calling at once never see each other\'s data', async () => {
         consoleAnswers = (_route, token) => {
             const owner = token === tokenA ? 'alice' : 'bob';
             return { body: [{ id: `${owner}-1`, label: `${owner}-box`, created_at: null, last_used_at: null, revoked_at: null }] };
@@ -179,7 +180,7 @@ describe('hosted app', () => {
         for (const call of consoleCalls) expect([tokenA, tokenB]).toContain(call.token);
     });
 
-    test('T9: the log has one line per request and holds no token, sub, argument or URL', async () => {
+    test('the log has one line per request and holds no token, sub, argument or URL', async () => {
         consoleAnswers = () => ({ body: { accounts: [] } });
         const token = await signer.sign({ sub: 'sub-that-must-not-appear' });
         await callTool('get_account_status', {}, token);
@@ -203,10 +204,60 @@ describe('hosted app', () => {
         expect(entries[4].sub).toBe('-');
     });
 
-    test('an unreadable body gets a plain 400-class answer', async () => {
+    test('an unreadable body gets a plain 400-class answer and is logged', async () => {
         const res = await post('{not json', await signer.sign());
         expect(res.status).toBeGreaterThanOrEqual(400);
         expect(res.status).toBeLessThan(500);
         expect(await res.text()).not.toMatch(/at .*\.js/);
+        expect(logLines.map((line) => JSON.parse(line).outcome)).toEqual([`http_${res.status}`]);
+    });
+
+    test('an oversized body gets 413 and is logged', async () => {
+        const res = await post(JSON.stringify({ pad: 'x'.repeat(300 * 1024) }), await signer.sign());
+        expect(res.status).toBe(413);
+        expect(logLines.map((line) => JSON.parse(line).outcome)).toEqual(['http_413']);
+    });
+
+    test('a client that disconnects mid-request is logged as aborted', async () => {
+        const url = new URL(baseUrl);
+        const token = await signer.sign();
+        await new Promise((resolve) => {
+            const req = http.request({ host: url.hostname, port: url.port, path: '/mcp', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': 1000, Authorization: `Bearer ${token}` } });
+            req.on('error', () => {});
+            req.write('{"jsonrpc"');
+            setTimeout(() => { req.destroy(); resolve(); }, 50);
+        });
+        for (let waited = 0; logLines.length === 0 && waited < 2000; waited += 20) await new Promise((r) => setTimeout(r, 20));
+        expect(logLines).toHaveLength(1);
+        expect(JSON.parse(logLines[0]).outcome).not.toBe('ok');
+    });
+
+    test('a failure to load the sign-in keys answers 500, not 401', async () => {
+        const failing = createTokenVerifier({
+            issuer: ISSUER, jwksUrl: testConfig().jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID,
+            fetchImpl: async () => { throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }); },
+        });
+        const app = createApp({ config: testConfig(), verifier: failing, logWrite: () => {}, fetchImpl: fakeConsole });
+        const local = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+        try {
+            const res = await fetch(`http://127.0.0.1:${local.address().port}/mcp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await signer.sign()}` },
+                body: rpc('tools/list', {}),
+            });
+            expect(res.status).toBe(500);
+            expect(res.headers.get('www-authenticate')).toBeNull();
+        } finally {
+            await new Promise((resolve) => local.close(resolve));
+        }
+    });
+
+    test('a null id stays null', async () => {
+        consoleAnswers = () => ({ body: [{ id: null, label: 'x' }] });
+        const relayers = JSON.parse((await callTool('list_my_relayers', {}, await signer.sign())).content[0].text).relayers;
+        expect(relayers[0].id).toBeNull();
+        consoleAnswers = () => ({ body: { accounts: [{ id: null }] } });
+        const accounts = JSON.parse((await callTool('get_account_status', {}, await signer.sign())).content[0].text).accounts;
+        expect(accounts[0].id).toBeNull();
     });
 });

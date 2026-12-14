@@ -14,6 +14,16 @@ function loadJson(dataDir, name) {
     return JSON.parse(fs.readFileSync(path.join(dataDir, name), 'utf8'));
 }
 
+// Read once per directory; createApp calls this at start-up so the files are never read
+// while a request is waiting.
+const dataCache = new Map();
+function loadData(dataDir = DATA_DIR) {
+    if (!dataCache.has(dataDir)) {
+        dataCache.set(dataDir, { pricing: loadJson(dataDir, 'pricing.json'), competitors: loadJson(dataDir, 'competitors.json') });
+    }
+    return dataCache.get(dataDir);
+}
+
 function usd(value) {
     return Math.round(value * 100) / 100;
 }
@@ -80,6 +90,10 @@ function estimate(data, terabytes, downloadTerabytes) {
                 usdPerTb: sixPerTb,
                 downloadAllowanceTb: terabytes,
                 downloads: 'Free up to 1x the data stored each month.',
+                // pricing.json states the $6 download term as an allowance and publishes no
+                // overage price, so a heavier load is flagged here, not charged a guessed rate.
+                coversRequestedDownloads: downloadTerabytes <= terabytes,
+                ...(downloadTerabytes > terabytes ? { downloadsOverAllowanceTb: downloadTerabytes - terabytes } : {}),
             },
             twelve: {
                 monthlyUsd: usd(terabytes * twelvePerTb),
@@ -93,6 +107,9 @@ function estimate(data, terabytes, downloadTerabytes) {
         competitorsVersion: data.competitors.version,
         competitorsValidThrough: data.competitors.valid_through,
         notes: [
+            ...(downloadTerabytes > terabytes
+                ? ['The requested downloads are above the $6 plan\'s free allowance (1x the data stored), and the published terms give no price beyond it, so the $6 figure is storage only. The $12 plan includes unlimited downloads.']
+                : []),
             'XNS plans include protection overhead and charge no request fees; 30-day minimum retention applies.',
             'Competitor figures are list prices from each vendor\'s own page on the date shown, with request fees and minimums not modeled. Check sourceUrl before relying on them.',
         ],
@@ -104,8 +121,7 @@ function estimate(data, terabytes, downloadTerabytes) {
  * shipped in the image; the tool makes no network request.
  */
 module.exports = function registerEstimateStorageCost(server, options = {}) {
-    const dataDir = options.dataDir || DATA_DIR;
-    const data = { pricing: loadJson(dataDir, 'pricing.json'), competitors: loadJson(dataDir, 'competitors.json') };
+    const data = loadData(options.dataDir || DATA_DIR);
 
     server.registerTool(
         'estimate_storage_cost',
@@ -127,3 +143,4 @@ module.exports = function registerEstimateStorageCost(server, options = {}) {
 
 module.exports.estimate = estimate;
 module.exports.loadJson = loadJson;
+module.exports.loadData = loadData;
