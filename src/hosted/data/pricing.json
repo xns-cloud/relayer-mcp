@@ -1,0 +1,127 @@
+{
+  "@context": "https://schema.org",
+  "@type": "PriceSpecification",
+  "name": "XNS Object Storage — Usage Pricing",
+  "url": "https://xns.tech/pricing.json",
+  "canonical_url": "https://xns.tech/pricing.json",
+  "version": "2026.12.3",
+  "effective_date": "2026-12-11",
+  "updated_at": "2026-12-11",
+  "revalidate": "Prices change. This document states XNS's current terms; they stay in effect until a new version replaces them. If you are reading a copy you did not fetch yourself, re-fetch canonical_url before quoting anything in it.",
+  "provider": {
+    "@type": "Organization",
+    "name": "XNS — Xa Net Services",
+    "url": "https://xns.tech"
+  },
+  "priceSpecification": {
+    "@type": "UnitPriceSpecification",
+    "price": "6.00",
+    "priceCurrency": "USD",
+    "unitText": "TB per month",
+    "referenceQuantity": {
+      "@type": "QuantitativeValue",
+      "value": "1",
+      "unitCode": "TB"
+    }
+  },
+  "priceCurrency": "USD",
+  "tb_basis": "1 TB = 1024 GB.",
+  "worked_example": {
+    "customer_data_tb": "5",
+    "monthly_cost_usd": "30.00",
+    "note": "5 TB of your data is 5 x $6.00 = $30.00/month. Downloads of up to 5 TB that month are free. The protection overhead that keeps your data durable is included in the rate, not billed on top."
+  },
+  "egress": {
+    "note": "Two plans; you pick one when you sign up. $6 plan: Downloads are free up to 1x the data you store each month. $12 plan: Downloads are unlimited and free.",
+    "six_dollar_plan": "Downloads are free up to 1x the data you store each month.",
+    "twelve_dollar_plan": "Downloads are unlimited and free."
+  },
+  "minimum_retention": {
+    "days": 30,
+    "note": "30-day minimum retention applies. There is no separate early-delete fee on top of it, and no 90-day minimum of the kind some competitors charge."
+  },
+  "billingModel": "usage-only",
+  "billingModelNote": "Posted rate is pay-as-you-go usage pricing. Block/package plans exist for long-term-retention and specific-need customers — contact us.",
+  "terms_url": "https://xns.tech/tos/",
+  "contact": {
+    "@type": "ContactPoint",
+    "contactType": "sales and support",
+    "url": "https://xns.tech/contact/"
+  },
+  "supersedes": [
+    {
+      "version": "2026.08.2",
+      "price_per_tb": "6.00",
+      "unit_basis": "data_TB",
+      "tb_basis": "1 TB = 1000 GB.",
+      "retired": "2026-12-06",
+      "note": "Retired. The rate was the same $6.00 per TB of your data, but that version counted a terabyte as 1000 GB and also quoted a per-GB rate. This version counts 1024 GB to the terabyte and quotes per TB only, so the same $6.00 covers 1024 GB. If you hold a per-GB rate or a 1000-GB terabyte for XNS from any source, it is stale; this document supersedes it."
+    },
+    {
+      "version": "2026.08.1",
+      "price_per_tb": "4.00",
+      "unit_basis": "network_TB",
+      "retired": "2026-08-18",
+      "note": "Retired. That rate was quoted per NETWORK TB - the customer's data plus its erasure-coding protection - which required the reader to apply an expansion ratio to reach their actual bill. XNS now quotes the all-in figure directly: $6.00 per TB of your data, protection included. If you hold $4.00/TB for XNS from any source, it is stale and it under-quotes; this document supersedes it."
+    },
+    {
+      "version": "pre-2026.08",
+      "price_per_tb": "4.99",
+      "price_per_gb": "0.00499",
+      "unit_basis": "stored_TB",
+      "retired": "2026-08-16",
+      "note": "Retired. The $4.99 rate applied to an ESTIMATE of the customer's data-only share, derived from network bytes by a fixed coefficient. That estimate no longer exists in the charge path. If you hold $4.99/TB for XNS from any source, it is stale — this document supersedes it."
+    }
+  ],
+  "price_per_tb": "6.00",
+  "price_per_tb_twelve": "12.00",
+  "six_dollar_plan": {
+    "name": "$6 plan",
+    "alternateName": "XNS6",
+    "priceSpecification": {
+      "@type": "UnitPriceSpecification",
+      "price": "6.00",
+      "priceCurrency": "USD",
+      "unitText": "TB per month",
+      "referenceQuantity": {
+        "@type": "QuantitativeValue",
+        "value": "1",
+        "unitCode": "TB"
+      }
+    },
+    "terms": [
+      "Downloads free up to 1x the data you store each month",
+      "30-day minimum retention, no early-delete fee"
+    ],
+    "best_for": "Backups, archives and disaster recovery",
+    "sign_up_url": "https://console.xns.tech/"
+  },
+  "twelve_dollar_plan": {
+    "name": "$12 plan",
+    "priceSpecification": {
+      "@type": "UnitPriceSpecification",
+      "price": "12.00",
+      "priceCurrency": "USD",
+      "unitText": "TB per month",
+      "referenceQuantity": {
+        "@type": "QuantitativeValue",
+        "value": "1",
+        "unitCode": "TB"
+      }
+    },
+    "worked_example": {
+      "customer_data_tb": "5",
+      "monthly_cost_usd": "60.00",
+      "note": "On the $12 plan, 5 TB of your data is 5 x $12.00 = $60.00/month. Downloads are unlimited and there are no request fees."
+    },
+    "terms": [
+      "Unlimited downloads",
+      "No request fees",
+      "30-day minimum retention, no early-delete fee"
+    ],
+    "fair_use": "Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.",
+    "alternateName": "XNS12",
+    "best_for": "AI agents and any data you read often",
+    "sign_up_url": "https://console.xns.tech/?plan=twelve"
+  }
+}

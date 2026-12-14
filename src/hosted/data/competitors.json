@@ -1,0 +1,98 @@
+{
+  "name": "Competitor list pricing, as read from each vendor's own pricing page",
+  "url": "https://xns.tech/competitors.json",
+  "canonical_url": "https://xns.tech/competitors.json",
+  "version": "2026.12.2",
+  "updated_at": "2026-12-11",
+  "valid_through": "2026-12-31",
+  "purpose": "One source for every competitor figure the site quotes. Page copy and the cost calculator read this file instead of hardcoding rates. Before 2026-09-07 the same rates were written into five pages by hand and two of them had already drifted.",
+  "revalidate": "These are other companies' prices and they change without telling us. Anything read after valid_through must be re-checked against the source_url before it is published.",
+  "conventions": {
+    "note": "Vendors do not agree on what a terabyte is. Each entry states its own gb_per_tb so a comparison can be made honestly rather than by assuming: AWS, Wasabi, Tigris and XNS count 1,024 GB to the terabyte, so an XNS terabyte is larger than a Storj or Cloudflare R2 terabyte. Those two count 1,000 GB.",
+    "xns_gb_per_tb": 1024,
+    "xns_note": "XNS counts 1,024 GB to the terabyte, stated in pricing.json (tb_basis), so an XNS terabyte is larger than a Storj or Cloudflare R2 terabyte."
+  },
+  "xns_source": "https://xns.tech/pricing.json",
+  "vendors": [
+    {
+      "id": "aws_s3_standard",
+      "name": "Amazon S3 Standard",
+      "region_note": "us-east-1",
+      "gb_per_tb": 1024,
+      "storage_usd_per_gb_month": 0.023,
+      "egress": {
+        "model": "tiered",
+        "free_gb_per_month": 100,
+        "tiers_usd_per_gb": [
+          { "up_to_gb": 10240, "price": 0.090 },
+          { "up_to_gb": 51200, "price": 0.085 },
+          { "up_to_gb": 153600, "price": 0.070 },
+          { "up_to_gb": null, "price": 0.050 }
+        ],
+        "note": "No ceiling. The bill scales with the size of your worst day."
+      },
+      "retrieved": "2026-12-11",
+      "source_url": "https://aws.amazon.com/s3/pricing/"
+    },
+    {
+      "id": "wasabi",
+      "name": "Wasabi",
+      "gb_per_tb": 1024,
+      "storage_usd_per_gb_month": 0.0078,
+      "storage_headline": "$7.99 per TB per month",
+      "egress": {
+        "model": "free_to_ratio_policy",
+        "ratio_of_stored": 1,
+        "overage_usd_per_gb": null,
+        "note": "No overage price exists. Wasabi publishes a guideline that monthly egress stays at or below what you store, and reserves the right to limit or suspend service for exceeding it on a regular basis."
+      },
+      "minimum_retention_days": 90,
+      "effective": "2026-07-01",
+      "retrieved": "2026-12-11",
+      "source_url": "https://wasabi.com/pricing"
+    },
+    {
+      "id": "tigris",
+      "name": "Tigris",
+      "gb_per_tb": 1024,
+      "storage_usd_per_gb_month": 0.02,
+      "storage_headline": "$0.02 per GB per month",
+      "egress": {
+        "model": "free_uncapped",
+        "usd_per_gb": 0,
+        "note": "$0 egress, uncapped. Every request is billed: Class A operations $5.00 per million, Class B $0.50 per million. Request volume is not modeled here."
+      },
+      "retrieved": "2026-12-11",
+      "source_url": "https://www.tigrisdata.com/pricing/"
+    },
+    {
+      "id": "storj",
+      "name": "Storj",
+      "gb_per_tb": 1000,
+      "storage_usd_per_gb_month": 0.007,
+      "storage_headline": "$7.00 per TB per month",
+      "egress": {
+        "model": "metered",
+        "free_gb_per_month": 0,
+        "usd_per_gb": 0.007,
+        "note": "$7.00 per TB out, posted openly. No ceiling, but no tier table either."
+      },
+      "effective": "2026-07-01",
+      "retrieved": "2026-12-11",
+      "source_url": "https://www.storj.io/pricing"
+    },
+    {
+      "id": "cloudflare_r2",
+      "name": "Cloudflare R2",
+      "gb_per_tb": 1000,
+      "storage_usd_per_gb_month": 0.015,
+      "egress": {
+        "model": "free_uncapped",
+        "usd_per_gb": 0,
+        "note": "$0 egress, uncapped. The cost moved to storage and to per-request billing: Class A operations $4.50 per million, Class B $0.36 per million."
+      },
+      "retrieved": "2026-12-11",
+      "source_url": "https://developers.cloudflare.com/r2/pricing/"
+    }
+  ]
+}
