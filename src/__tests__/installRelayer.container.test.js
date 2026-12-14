@@ -13,7 +13,7 @@ const DAEMON_DOWN = 'Cannot connect to the Docker daemon at unix:///var/run/dock
 
 // `info` fails the way the real CLI does: ENOENT when the docker command is absent,
 // otherwise the daemon-down text on stderr.
-function build({ inContainer, infoFailure }) {
+function build({ inContainer, infoFailure, containerProbed, socketExists, env }) {
     const dockerExec = jest.fn((cmd, args, opts, cb) => {
         if (args[0] === 'info' && infoFailure === 'no-cli') {
             const err = new Error('spawn docker ENOENT');
@@ -49,7 +49,7 @@ function build({ inContainer, infoFailure }) {
     const installExec = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
     const dockerUtil = createDockerUtil({ execFile: dockerExec, env: {} });
     const server = { registerTool: jest.fn() };
-    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil, inContainer });
+    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil, inContainer, containerProbed, socketExists, env });
     const { schema, handler } = readRegistration(server);
     const run = async () => {
         const result = await handler(z.object(schema).parse({ install_path: '/opt/xns-relayer' }));
@@ -145,5 +145,66 @@ describe('install_relayer in a container', () => {
         expect(parsed.error).toContain('access_key_id');
         expect(parsed.error).toContain('not bind_address 127.0.0.1');
         expect(parsed.error).not.toContain('relayer_ui_url');
+    });
+});
+
+// A container guessed from /.dockerenv or the cgroup (containerProbed) is not certain:
+// it may be docker-in-docker whose daemon has not started, or LXC with systemd.
+describe('install_relayer in a container guessed from the environment probe', () => {
+    let errSpy;
+    beforeEach(() => { errSpy = jest.spyOn(console, 'error').mockImplementation(() => {}); });
+    afterEach(() => errSpy.mockRestore());
+
+    const START_DOCKER = 'sudo systemctl start docker';
+    const probed = (extra) => ({ inContainer: false, containerProbed: true, ...extra });
+
+    test('docker present, daemon stopped, socket file present: start-docker advice', async () => {
+        const ctx = build(probed({ infoFailure: 'daemon-down', socketExists: () => true }));
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain(START_DOCKER);
+        expect(parsed.error).not.toContain('running inside a container');
+    });
+
+    test('no docker command: host advice that says so', async () => {
+        const ctx = build(probed({ infoFailure: 'no-cli', socketExists: () => true }));
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain('running inside a container');
+        expect(parsed.error).toContain('(no docker command)');
+        expect(parsed.error).not.toContain('/var/run/docker.sock');
+    });
+
+    test('daemon stopped and the socket file absent: host advice that names the socket', async () => {
+        const socketExists = jest.fn(() => false);
+        const ctx = build(probed({ infoFailure: 'daemon-down', socketExists }));
+        const { parsed } = await ctx.run();
+
+        expect(socketExists).toHaveBeenCalledWith('/var/run/docker.sock');
+        expect(parsed.error).toContain('running inside a container');
+        expect(parsed.error).toContain('(no /var/run/docker.sock)');
+        expect(parsed.error).not.toContain('no docker command');
+    });
+
+    test('daemon stopped, socket absent, but DOCKER_HOST is a tcp endpoint: start-docker advice', async () => {
+        const ctx = build(probed({ infoFailure: 'daemon-down', socketExists: () => false, env: { DOCKER_HOST: 'tcp://10.0.0.5:2375' } }));
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain(START_DOCKER);
+    });
+
+    test('the image flag is certain: host advice even when the socket file exists', async () => {
+        const ctx = build({ infoFailure: 'daemon-down', socketExists: () => true, env: { RELAYER_MCP_IN_CONTAINER: '1' } });
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain('running inside a container');
+        expect(parsed.error).toContain('refused the connection');
+    });
+
+    test('no flag and no probe signal: start-docker advice', async () => {
+        const ctx = build({ inContainer: false, containerProbed: false, infoFailure: 'daemon-down', socketExists: () => false });
+        const { parsed } = await ctx.run();
+
+        expect(parsed.error).toContain(START_DOCKER);
     });
 });

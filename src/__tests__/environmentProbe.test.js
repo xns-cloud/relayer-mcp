@@ -2,27 +2,27 @@
 
 const nodeFs = require('fs');
 
-describe('environmentProbe', () => {
-    function createFakeFs({ dockerenv = false, cgroupContent = null, systemd = true } = {}) {
-        return {
-            accessSync: jest.fn().mockImplementation((path) => {
-                if (path === '/.dockerenv' && !dockerenv) {
-                    throw new Error('ENOENT');
-                }
-                if (path === '/run/systemd/system' && !systemd) {
-                    throw new Error('ENOENT');
-                }
-            }),
-            readFileSync: jest.fn().mockImplementation((path) => {
-                if (path === '/proc/1/cgroup' && cgroupContent !== null) {
-                    return cgroupContent;
-                }
+function createFakeFs({ dockerenv = false, cgroupContent = null, systemd = true } = {}) {
+    return {
+        accessSync: jest.fn().mockImplementation((path) => {
+            if (path === '/.dockerenv' && !dockerenv) {
                 throw new Error('ENOENT');
-            }),
-            constants: nodeFs.constants,
-        };
-    }
+            }
+            if (path === '/run/systemd/system' && !systemd) {
+                throw new Error('ENOENT');
+            }
+        }),
+        readFileSync: jest.fn().mockImplementation((path) => {
+            if (path === '/proc/1/cgroup' && cgroupContent !== null) {
+                return cgroupContent;
+            }
+            throw new Error('ENOENT');
+        }),
+        constants: nodeFs.constants,
+    };
+}
 
+describe('environmentProbe', () => {
     test('ephemeral true: /.dockerenv + no systemd', () => {
         const { environmentProbe } = require('../lib/environmentProbe');
         const result = environmentProbe({
@@ -131,5 +131,28 @@ describe('isInContainer', () => {
 
     test('a flag other than 1 does not count', () => {
         expect(isInContainer({ env: { RELAYER_MCP_IN_CONTAINER: '0' }, probe: probeWith([]) })).toBe(false);
+    });
+});
+
+// Driven through the real environmentProbe over the fake file system: if the probe's
+// signal wording or detection changes, isInContainer must be changed with it.
+describe('isInContainer over the real environmentProbe', () => {
+    const { isInContainer } = require('../lib/environmentProbe');
+
+    test('/.dockerenv present: in a container', () => {
+        expect(isInContainer({ env: {}, fs: createFakeFs({ dockerenv: true }), pid: 42 })).toBe(true);
+    });
+
+    test('a container-runtime cgroup: in a container', () => {
+        const fs = createFakeFs({ cgroupContent: '12:cpu:/docker/abc123\n' });
+        expect(isInContainer({ env: {}, fs, pid: 42 })).toBe(true);
+    });
+
+    test('a plain host (systemd present, no signals): not in a container', () => {
+        expect(isInContainer({ env: {}, fs: createFakeFs(), pid: 42 })).toBe(false);
+    });
+
+    test('PID 1 and no systemd alone: not in a container', () => {
+        expect(isInContainer({ env: {}, fs: createFakeFs({ systemd: false }), pid: 1 })).toBe(false);
     });
 });

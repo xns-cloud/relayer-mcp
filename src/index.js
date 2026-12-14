@@ -30,7 +30,7 @@ const { isInContainer } = require('./lib/environmentProbe');
 require('./tools/checkPrerequisites')(server);
 require('./tools/startRegistration')(server);
 require('./tools/checkEmailVerified')(server);
-require('./tools/installRelayer')(server, { inContainer: isInContainer() });
+require('./tools/installRelayer')(server, { containerProbed: isInContainer() });
 require('./tools/checkRelayerHealth')(server);
 require('./tools/startClaim')(server);
 require('./tools/checkClaimStatus')(server);

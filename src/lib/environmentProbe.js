@@ -60,12 +60,14 @@ function environmentProbe(options = {}) {
  * @param {object} [options]
  * @param {object} [options.env] - Injected environment (testing)
  * @param {function} [options.probe] - Injected environmentProbe (testing)
+ * @param {object} [options.fs] - Passed to environmentProbe (testing)
+ * @param {number} [options.pid] - Passed to environmentProbe (testing)
  * @returns {boolean}
  */
 function isInContainer(options = {}) {
     const env = options.env || process.env;
     if (env.RELAYER_MCP_IN_CONTAINER === '1') return true;
-    const { signals } = (options.probe || environmentProbe)();
+    const { signals } = (options.probe || environmentProbe)({ fs: options.fs, pid: options.pid });
     return signals.some((signal) => signal.startsWith('/.dockerenv') || signal.startsWith('/proc/1/cgroup'));
 }
 
