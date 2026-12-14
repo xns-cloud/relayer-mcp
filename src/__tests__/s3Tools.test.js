@@ -146,7 +146,11 @@ describe('get_object', () => {
     function client({ headReply, bytes }) {
         return mockS3({
             HeadObjectCommand: () => headReply,
-            GetObjectCommand: () => ({ Body: body(bytes) }),
+            // Like S3 and the Relayer: a Range on an empty object is refused with 416.
+            GetObjectCommand: ({ Range }) => {
+                if (Range && bytes.length === 0) throw s3Error('InvalidRange', 416, 'The requested range is not satisfiable');
+                return { Body: body(bytes) };
+            },
         });
     }
 
@@ -184,8 +188,20 @@ describe('get_object', () => {
     test('a body larger than the head said is not returned', async () => {
         const s3Client = client({ headReply: head({ ContentLength: 10 }), bytes: Buffer.alloc(MIB + 5, 97) });
         const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
-        expect(reply).toMatchObject({ inline: false, size: 10 });
+        expect(reply).toMatchObject({ inline: false, size: null, size_at_least: MIB + 1 });
         expect(reply).not.toHaveProperty('content');
+    });
+
+    test('an empty object is returned as empty text without a ranged GET', async () => {
+        const s3Client = client({ headReply: head({ ContentLength: 0 }), bytes: Buffer.alloc(0) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'empty.txt' });
+        expect(reply).toMatchObject({ success: true, inline: true, content: '', size: 0 });
+    });
+
+    test('an empty object whose HEAD gives no size is still returned as empty text', async () => {
+        const s3Client = client({ headReply: head({ ContentLength: undefined }), bytes: Buffer.alloc(0) });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'empty.txt' });
+        expect(reply).toMatchObject({ success: true, inline: true, content: '' });
     });
 
     test('the GET is bounded by a Range of the first 1 MiB plus one byte', async () => {
@@ -333,7 +349,16 @@ describe('put_object', () => {
     beforeEach(() => { home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xns-put-'))); });
     afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
-    const putClient = () => mockS3({ PutObjectCommand: () => ({ ETag: '"etag"' }) });
+    // A file upload hands over a read stream that opens its file lazily. Close it before the
+    // test removes the folder, or the open fails with an unhandled ENOENT.
+    const putClient = () => mockS3({
+        PutObjectCommand: async ({ Body }) => {
+            if (Body && typeof Body.destroy === 'function') {
+                await new Promise((resolve) => { Body.once('close', resolve); Body.destroy(); });
+            }
+            return { ETag: '"etag"' };
+        },
+    });
 
     test('uploads inline content with its byte length and type', async () => {
         const s3Client = putClient();
@@ -503,8 +528,10 @@ describe('every S3 tool: an unexpected error', () => {
     ];
 
     test('the table covers every S3 tool module', () => {
-        const modules = fs.readdirSync(path.join(__dirname, '..', 'tools'))
-            .filter((f) => /^(listBuckets|listObjects|headObject|getObject|presignUrl|createBucket|putObject|deleteObject)\.js$/.test(f));
+        // Every tool module that builds on the S3 session, found by its require.
+        const toolsDir = path.join(__dirname, '..', 'tools');
+        const modules = fs.readdirSync(toolsDir)
+            .filter((f) => f.endsWith('.js') && /require\('\.\.\/lib\/s3Session'\)/.test(fs.readFileSync(path.join(toolsDir, f), 'utf8')));
         expect(CASES.map(([m]) => `${m}.js`).sort()).toEqual(modules.sort());
     });
 

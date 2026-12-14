@@ -87,6 +87,10 @@ module.exports = function registerGetObject(server, options = {}) {
                     etag: head.ETag || null,
                 };
 
+                // A Range on an empty object is refused (416), so there is nothing to fetch.
+                if (head.ContentLength === 0) {
+                    return jsonResult({ success: true, inline: true, ...meta, content: '' });
+                }
                 if (head.ContentLength > MAX_INLINE_BYTES) {
                     return jsonResult({ success: true, inline: false, ...meta, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
                 }
@@ -96,10 +100,20 @@ module.exports = function registerGetObject(server, options = {}) {
 
                 // Ask for one byte more than the limit: a larger object is then seen as larger
                 // without being buffered, even if the size above was missing or has changed.
-                const resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${MAX_INLINE_BYTES}` }));
+                let resp;
+                try {
+                    resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${MAX_INLINE_BYTES}` }));
+                } catch (err) {
+                    // No size from HEAD and a range S3 cannot satisfy: the object is empty.
+                    if (err?.$metadata?.httpStatusCode === 416 || err?.name === 'InvalidRange') {
+                        return jsonResult({ success: true, inline: true, ...meta, content: '' });
+                    }
+                    throw err;
+                }
                 const bytes = await readCapped(resp.Body, MAX_INLINE_BYTES + 1);
                 if (bytes.length > MAX_INLINE_BYTES) {
-                    return jsonResult({ success: true, inline: false, ...meta, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
+                    // The size above was missing or stale: report only what is known.
+                    return jsonResult({ success: true, inline: false, ...meta, size: null, size_at_least: MAX_INLINE_BYTES + 1, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
                 }
                 const content = decodeUtf8(bytes);
                 if (content === null) {

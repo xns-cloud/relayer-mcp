@@ -104,7 +104,7 @@ describe('E-A2 annotation-presence contract', () => {
         ]);
     });
 
-    // AC2: 11 read-only / 12 mutating
+    // 11 read-only / 12 mutating
     test('readOnlyHint split is 11 read-only / 12 mutating', () => {
         const readOnly = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.readOnlyHint === true);
