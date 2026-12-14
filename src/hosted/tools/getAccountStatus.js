@@ -4,6 +4,7 @@ const { AccountServiceError } = require('../consoleClient');
 const { jsonResult, failureResult, READ_ONLY_OPEN } = require('./results');
 
 const ACCOUNT_STATUS_PATH = '/api/mcp/account-status';
+const UNEXPECTED_ANSWER = 'The XNS account service answered in an unexpected form. Try again later.';
 
 function textOrNull(value) {
     return typeof value === 'string' ? value : null;
@@ -42,8 +43,10 @@ module.exports = function registerGetAccountStatus(server, { consoleClient }) {
         async (extra) => {
             try {
                 const data = await consoleClient.getJson(ACCOUNT_STATUS_PATH, extra.authInfo.token);
-                const accounts = Array.isArray(data && data.accounts) ? data.accounts.map(shapeAccount) : [];
-                return jsonResult({ totalThisMonthUsd: numberOrNull(data && data.totalThisMonthUsd), accounts });
+                if (data === null || typeof data !== 'object' || !Array.isArray(data.accounts)) {
+                    throw new AccountServiceError(UNEXPECTED_ANSWER, 200);
+                }
+                return jsonResult({ totalThisMonthUsd: numberOrNull(data.totalThisMonthUsd), accounts: data.accounts.map(shapeAccount) });
             } catch (err) {
                 if (err instanceof AccountServiceError) return failureResult(err.message);
                 throw err;

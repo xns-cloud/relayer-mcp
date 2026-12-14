@@ -4,6 +4,7 @@ const { AccountServiceError } = require('../consoleClient');
 const { jsonResult, failureResult, READ_ONLY_OPEN } = require('./results');
 
 const MACHINE_CREDENTIALS_PATH = '/api/auth/machine-credentials';
+const UNEXPECTED_ANSWER = 'The XNS account service answered in an unexpected form. Try again later.';
 
 function textOrNull(value) {
     return typeof value === 'string' ? value : null;
@@ -42,7 +43,8 @@ module.exports = function registerListMyRelayers(server, { consoleClient }) {
         async (extra) => {
             try {
                 const data = await consoleClient.getJson(MACHINE_CREDENTIALS_PATH, extra.authInfo.token);
-                const rows = Array.isArray(data) ? data : [];
+                if (!Array.isArray(data)) throw new AccountServiceError(UNEXPECTED_ANSWER, 200);
+                const rows = data;
                 return jsonResult({ count: rows.length, relayers: rows.map(shapeRelayer) });
             } catch (err) {
                 if (err instanceof AccountServiceError) return failureResult(err.message);
