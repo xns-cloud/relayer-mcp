@@ -12,6 +12,12 @@ class AccountServiceError extends Error {
     }
 }
 
+// A rejected status still leaves a body on the connection; cancel it so the connection is freed.
+function discardBody(response) {
+    if (!response.body || typeof response.body.cancel !== 'function') return;
+    response.body.cancel().catch(() => {}); // already closed or errored: nothing left to free
+}
+
 async function readCapped(response) {
     try {
         return await readBodyCapped(response, MAX_RESPONSE_BYTES);
@@ -50,6 +56,7 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch, logFailure = () => {}
         } catch (err) {
             throw fail('console_request_failed', 'The XNS account service did not answer. Try again in a moment.', 0, err);
         }
+        if (response.status !== 200) discardBody(response);
         if (response.status === 401 || response.status === 403) {
             throw new AccountServiceError('The XNS account service did not accept this sign-in. Disconnect and reconnect the XNS connector, then try again.', response.status);
         }
