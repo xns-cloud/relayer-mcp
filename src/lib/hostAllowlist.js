@@ -33,6 +33,12 @@ function validateHostAllowlist(urlString) {
         return { allowed: true };
     }
 
+    // The host machine as seen from inside a container. Exact name only:
+    // 'host.docker.internal.example.com' and 'evilhost.docker.internal' stay refused.
+    if (hostname === 'host.docker.internal') {
+        return { allowed: true };
+    }
+
     if (hostname.endsWith('.local')) {
         return { allowed: true };
     }
@@ -44,10 +50,10 @@ function validateHostAllowlist(urlString) {
         if (octets[0] === 10) return { allowed: true };
         if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return { allowed: true };
         if (octets[0] === 192 && octets[1] === 168) return { allowed: true };
-        return { allowed: false, reason: `Host ${hostname} is not a loopback or private-network address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.local` };
+        return { allowed: false, reason: `Host ${hostname} is not a loopback or private-network address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, host.docker.internal, *.local` };
     }
 
-    return { allowed: false, reason: `Host '${hostname}' is not a loopback, private-network, or .local address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.local` };
+    return { allowed: false, reason: `Host '${hostname}' is not a loopback, private-network, or .local address. Allowed: localhost, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, host.docker.internal, *.local` };
 }
 
 // A redirect on a token-bearing request would hand the token to the redirect target,

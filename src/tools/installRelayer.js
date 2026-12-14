@@ -288,6 +288,28 @@ function errorResponse(error) {
     };
 }
 
+// Set by the Dockerfile. A container has no Docker daemon of its own, and the host's
+// socket is normally not mounted into it, so a missing daemon here is expected.
+const IN_CONTAINER_ENV = 'RELAYER_MCP_IN_CONTAINER';
+
+const IN_CONTAINER_SENTENCE = 'This MCP server is running inside a container, and the Docker daemon is not reachable from here (no /var/run/docker.sock, or no docker command), so nothing was written and nothing was started. install_relayer sets up the Relayer on the machine that runs this server, so run the Relayer on the host: call install_relayer from an MCP server started directly on the host (npx -y @xns-cloud/relayer-mcp@latest), or install the Relayer there yourself. From inside the container, verify_storage can reach that Relayer: pass relayer_ui_url as http://host.docker.internal:<ui_port> and endpoint as http://host.docker.internal:<s3_port>.';
+
+/**
+ * True when `docker info` fails because there is no daemon to reach: the docker
+ * command is absent (ENOENT) or the daemon refuses the connection. Any other
+ * outcome returns false and the install carries on as before.
+ */
+async function daemonUnreachable(docker) {
+    if (!docker || typeof docker.docker !== 'function') return false;
+    try {
+        await docker.docker(['info', '--format', '{{.ServerVersion}}']);
+        return false;
+    } catch (err) {
+        console.error(`[install_relayer] docker info preflight: ${err.message}`);
+        return err.code === 'ENOENT' || classifyDockerFailure(err)?.key === 'daemon_stopped';
+    }
+}
+
 /**
  * True when `docker info` is refused by the socket's permissions. Any other
  * outcome (success, daemon down, a mock without docker()) returns false and
@@ -331,6 +353,7 @@ function withPortLines(fetchedEnv, portLines) {
 module.exports = function registerInstallRelayer(server, options = {}) {
     const docker = options.dockerUtil || createDockerUtil(options);
     const _execFile = options.execFile;
+    const inContainer = options.inContainer ?? (options.env || process.env)[IN_CONTAINER_ENV] === '1';
     const fsp = options.fs || require('fs').promises;
     const channelComposeUrl = options.channelComposeUrl || CHANNEL_COMPOSE_URL;
     // The .env lives beside the compose it configures.
@@ -395,6 +418,11 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // compose up. Name the cause now, before anything is written.
                 if (await socketDenied(docker)) {
                     return errorResponse(`Relayer installation failed: ${DOCKER_GROUP_SENTENCE}`);
+                }
+
+                // Inside a container with no reachable daemon: say what to do instead.
+                if (inContainer && await daemonUnreachable(docker)) {
+                    return errorResponse(`Relayer installation failed: ${IN_CONTAINER_SENTENCE}`);
                 }
 
                 // Preflight: install_relayer is for FRESH installs only — it does

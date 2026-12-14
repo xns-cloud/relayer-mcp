@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.17.0] — 2026-12-14
+
+### Added
+
+- A `Dockerfile` that runs the server over stdio on `node:24-alpine` as a non-root user:
+  `docker run -i --rm <image>`. Listing the tools needs no Docker daemon and no network.
+- `setup_cli_credentials` takes `s3_port`, for a Relayer installed with an `s3_port` other than 9000.
+- `host.docker.internal` (the host seen from inside a container) is an allowed Relayer host.
+
+### Changed
+
+- `server.json` names the GitHub repository (`https://github.com/xns-cloud/relayer-mcp`) as the source, so the
+  server can be listed in the GitHub and VS Code MCP catalogs. `package.json` is unchanged.
+
+### Fixed
+
+- `setup_cli_credentials` saved port 9000 in the S3 endpoint whatever port the Relayer was installed on.
+- `install_relayer` run inside a container with no reachable Docker daemon stops with a plain message:
+  run the Relayer on the host and point `verify_storage` at it.
+
 ## [0.16.0] — 2026-12-11
 
 ### Added

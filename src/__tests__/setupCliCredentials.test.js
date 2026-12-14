@@ -47,7 +47,7 @@ const readCreds = () => JSON.parse(fs.readFileSync(credsPath, 'utf8'));
 const NEW_KEYS = { access_key: 'AK-new', secret_key: 'SK-new' };
 
 // onUser runs while the Relayer is making the user; routes replaces other Relayer answers.
-async function run({ onUser, routes = {} } = {}) {
+async function run({ onUser, routes = {}, input = {} } = {}) {
     const relayer = mockRelayer({
         keys: NEW_KEYS,
         routes: {
@@ -68,7 +68,7 @@ async function run({ onUser, routes = {} } = {}) {
             httpClient: relayer.httpClient,
         }
     );
-    const args = z.object(tool.config.inputSchema).parse({ installation_id: 'cc-new' });
+    const args = z.object(tool.config.inputSchema).parse({ installation_id: 'cc-new', ...input });
     const reply = JSON.parse((await tool.handler(args)).content[0].text);
     return { calls: relayer.calls, routes: relayer.routes(), reply };
 }
@@ -393,4 +393,27 @@ test('with no credentials file, writes one default profile and makes it active',
 
     expect(readCreds()).toEqual({ version: 1, profiles: { default: NEW_PROFILE }, active_profile: 'default' });
     expect(reply).toMatchObject({ success: true, profile: 'default', active_profile: 'default' });
+});
+
+describe('the S3 port in the saved endpoint', () => {
+    test('is 9000 when no s3_port is given', async () => {
+        await run();
+        expect(readCreds().profiles.default.endpoint).toBe('http://localhost:9000');
+    });
+
+    test('is the s3_port the Relayer was installed with', async () => {
+        await run({ input: { s3_port: 9100 } });
+        expect(readCreds().profiles.default.endpoint).toBe('http://localhost:9100');
+    });
+
+    test('does not follow the UI port', async () => {
+        await run({ input: { ui_port: 8899, s3_port: 9100 } });
+        expect(readCreds().profiles.default.endpoint).toBe('http://localhost:9100');
+    });
+
+    test.each([0, 65536, 9000.5, '9000'])('refuses s3_port %p', (value) => {
+        let config;
+        require('../tools/setupCliCredentials')({ registerTool: (name, cfg) => { config = cfg; } }, {});
+        expect(z.object(config.inputSchema).safeParse({ s3_port: value }).success).toBe(false);
+    });
 });
