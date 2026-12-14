@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/@xns-cloud/relayer-mcp)](./LICENSE)
 [![node](https://img.shields.io/node/v/@xns-cloud/relayer-mcp)](https://nodejs.org/)
 
-S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant. This is the MCP server for [XNS](https://xns.tech). Provides 15 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine, and manage it day to day over stdio.
+S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant. This is the MCP server for [XNS](https://xns.tech). Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
 
 In Claude, use two plugins: `xns-relayer` registers this server and `xns-storage` adds the step-by-step skills. In Claude Code, run:
 
@@ -91,7 +91,7 @@ Without the plugins, register it by hand:
 claude mcp add --scope user relayer -- npx @xns-cloud/relayer-mcp@latest
 ```
 
-Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you or the install script made it: with both, the 15 tools load twice. The `xns-storage` plugin carries no server, so it can go beside either.
+Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you or the install script made it: with both, the tools load twice. The `xns-storage` plugin carries no server, so it can go beside either.
 
 **Claude Desktop / any MCP client** — add to your `claude_desktop_config.json` (or equivalent):
 
@@ -135,11 +135,19 @@ No separate install step required — npx fetches the package on demand.
 | 8 | `get_host_tags` | Retrieve available host tags for VPD configuration, plus the currently applied data/parity selection (read-back with an `is_default` flag). |
 | 9 | `configure_vpd` | Set data/parity host selection via CEL expressions. `dry_run: true` previews the matched host counts without applying (requires a Relayer build with the HostIO evaluate endpoint; older builds report `preview_supported: false`). |
 | 10 | `verify_storage` | Round-trip S3 test (create bucket, put object, get object) against the S3 gateway. Provisions a temporary scoped IAM credential automatically from your OIDC session — no manual key management needed. The tool attempts to remove test data and the throwaway credential after the test; a `cleanup_warning` is reported if any resource could not be removed. `relayer_ui_url` must point at a loopback or private-network host. |
-| 11 | `setup_cli_credentials` | Provision S3 IAM credentials and save them in `~/.xns/credentials` for the XNS CLI. The Relayer user it makes, `xns-cli`, can read, write and delete in every bucket. Takes an optional `ui_port` (default 8888) for a Relayer installed on another UI port; the host is always this machine. Profiles in the file that hold keys are kept: the new keys go in `default` if it is absent or holds none (a `default` without keys is replaced), otherwise in a new profile that the reply names. |
+| 11 | `setup_cli_credentials` | Provision S3 IAM credentials and save them in `~/.xns/credentials` for the XNS CLI. The Relayer user it makes, `xns-cli`, can read, write and delete in every bucket. Takes an optional `ui_port` that replaces the port of the configured Relayer URL (default `http://localhost:8888`), and `s3_port` (default 9000) for the saved S3 endpoint unless `XNS_S3_ENDPOINT` is set; the host is always the configured one. Profiles in the file that hold keys are kept: the new keys go in `default` if it is absent or holds none (a `default` without keys is replaced), otherwise in a new profile that the reply names. |
 | 12 | `describe_settings` | List the adjustable settings — worker/concurrency tuning, backup schedule, cost center (CCID) — with current values, defaults, and guidance. The MCP deliberately exposes only this curated set, never the full advanced catalog. |
 | 13 | `update_settings` | Apply a map of setting changes (whitelist-enforced). Returns `require_restart`. **Requires relayer-ui >= 3.43.3** — older servers can clobber the database password on config round-trips. |
 | 14 | `restart_service` | Restart `hostio`, `gateway`, `s3gateway`, `database`, or all services. Disruptive; pairs with `check_relayer_health` to verify recovery. |
 | 15 | `manage_backups` | List / start / restore / delete configuration backups. Restore is destructive and supports selective components (`db`, `conf`, `hostio`, `samba`). |
+| 16 | `list_buckets` | List the buckets in the account, with creation dates. Read-only. |
+| 17 | `list_objects` | List objects in a bucket one page at a time, with `prefix`, `delimiter` (`/` gives folders as `common_prefixes`), `max_keys` and `continuation_token`. Read-only. |
+| 18 | `head_object` | Size, content type, last-modified date and ETag of one object, without downloading it. Read-only. |
+| 19 | `get_object` | Read an object inline when it is UTF-8 text, JSON or Markdown of at most 1 MiB. Anything larger or binary returns its metadata and a hint to use `presign_url`. Read-only. |
+| 20 | `presign_url` | A time-limited download (`GET`) or upload (`PUT`) link for one object, valid 60 seconds to 7 days (default 1 hour). Signed locally. A `PUT` link lets anyone holding it write that object, and a link to a localhost or private-network endpoint works only on that machine or network. |
+| 21 | `create_bucket` | Create a bucket. |
+| 22 | `put_object` | Upload inline text (up to 1 MiB) or a local file given as an absolute `file_path`. Replaces an object with the same key. Files in `~/.xns`, `~/.ssh`, `~/.aws` and similar key folders are refused. |
+| 23 | `delete_object` | Delete one object. Does nothing unless called with `confirm: true`, which the assistant sets only after you agree. |
 
 ## Onboarding Flow
 
@@ -160,6 +168,23 @@ The operator's only required actions are: clicking one email link, completing on
 ## Day-2 Management
 
 After onboarding, tools 12-15 cover routine adjustments: `describe_settings` → `update_settings` → `restart_service` for tuning (workers, concurrency, backup schedule, cost center), and `manage_backups` for the backup lifecycle. All four use the same OIDC session as tools 8-9. Destructive operations (restore, restart, changing the cost center) are agent-confirmed with the operator before execution — the tool descriptions and responses carry the warnings.
+
+## Working with your files
+
+Tools 16-23 read and write the account's buckets and objects. They sign S3 requests with the keys in the active profile of `~/.xns/credentials` (the file `setup_cli_credentials` writes and the `xns` CLI reads) and send them to that profile's `endpoint`, or to `XNS_S3_ENDPOINT` when it is set, which overrides the profile endpoint. Pick another profile with `XNS_PROFILE`. With no keys saved, they say so and point at `setup_cli_credentials`.
+
+## Using a Relayer on a cloud server
+
+By default the tools expect a Relayer on this machine. To use one on a cloud server or another machine, set these in the environment of the MCP server:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `XNS_RELAYER_URL` | Relayer UI base URL, used by tools 6-9 and 11-15 | `http://localhost:8888` |
+| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23 and the endpoint `setup_cli_credentials` saves | the profile's `endpoint`, else `http://localhost:9000` |
+
+Both must be `https://` unless the host is `localhost`, a loopback address, a private-network address (`10/8`, `172.16/12`, `192.168/16`) or a `*.local` name. A plain `http://` address on any other host is refused: the server exits at start-up for a bad variable, and the S3 tools refuse a bad profile endpoint before sending anything. Addresses carrying a user name or password are refused too. The sign-in token goes only to the address in `XNS_RELAYER_URL`, and the server never follows a redirect on a request that carries it.
+
+`install_relayer`, `check_relayer_health`, `check_prerequisites` and `verify_storage` still work on the Relayer's Docker host and do not use these variables; `verify_storage` accepts only a loopback or private-network Relayer.
 
 ## Fresh installs vs. existing deployments
 
@@ -200,7 +225,7 @@ To install, run the MCP on the Docker host (Node.js 24 there, MCP client pointed
 
 ## Authentication
 
-Tools 8-9 and 12-15 require an OIDC token to access the Relayer API and HostIO proxy. The MCP acquires one automatically using Authorization Code + PKCE (S256) flow against the `scprime` Keycloak realm with the `relayer-native` public client. The user completes a browser sign-in; the MCP captures the code on a local `127.0.0.1` loopback listener and exchanges it for a token.
+Tools 8-9, 11 and 12-15 require an OIDC token to access the Relayer API and HostIO proxy. The MCP acquires one automatically using Authorization Code + PKCE (S256) flow against the `scprime` Keycloak realm with the `relayer-native` public client. The user completes a browser sign-in; the MCP captures the code on a local `127.0.0.1` loopback listener and exchanges it for a token.
 
 **Prerequisite:** The `relayer-native` public client must be registered on the Keycloak `scprime` realm (PKCE S256, redirect `http://127.0.0.1:*`).
 

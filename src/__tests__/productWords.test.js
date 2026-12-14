@@ -52,14 +52,14 @@ function repoFiles() {
 }
 
 describe('product words', () => {
-    test('the top changelog entry is the version package.json carries, 0.17.0', () => {
+    test('the top changelog entry is the version package.json carries, 0.18.0', () => {
         const pkg = readJson('package.json');
         const top = read('CHANGELOG.md').split('\n').find((l) => l.startsWith('## ['));
         const match = /^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$/.exec(top);
 
         expect(match).not.toBeNull();
         expect(match[1]).toBe(pkg.version);
-        expect(pkg.version).toBe('0.17.0');
+        expect(pkg.version).toBe('0.18.0');
     });
 
     test('the server instructions end on the plugin being optional and pin no package version', () => {
@@ -83,7 +83,7 @@ describe('product words', () => {
 
         expect(manifest.display_name).toBe('XNS Cloud Storage');
         expect(manifest.long_description.startsWith(OPENING)).toBe(true);
-        expect(paragraphs[1]).toBe("The server runs locally on your machine and talks to your Relayer over loopback or your private network only — connections to public addresses are refused by design. Sign-in happens in your browser against XNS's identity service; the agent never sees your password.");
+        expect(paragraphs[1]).toBe("The server runs locally on your machine and talks to your Relayer on this machine or your private network by default. A Relayer on a cloud server needs an https address, and plain http to a public address is refused by design. Sign-in happens in your browser against XNS's identity service; the agent never sees your password.");
     });
 
     test('no file in the repo calls the storage something the user runs as their own host', () => {
@@ -122,7 +122,7 @@ describe('product words', () => {
         }
     });
 
-    test('the README opening names the product, the 15 tools and the plugin commands before the npx line', () => {
+    test('the README opening names the product, the 23 tools and the plugin commands before the npx line', () => {
         const readme = read('README.md');
         const lines = readme.split('\n');
         const npxAt = lines.indexOf(NPX_LINE);
@@ -132,7 +132,7 @@ describe('product words', () => {
         // Each command must be a whole line of its own, in this order.
         const order = [
             head.indexOf(ONE_LINE),
-            head.indexOf('Provides 15 tools'),
+            head.indexOf('Provides 23 tools'),
             head.indexOf('xns-storage'),
             head.indexOf(`\n${PLUGIN_ADD}\n`),
             head.indexOf(`\n${PLUGIN_INSTALL}\n`),
@@ -158,7 +158,7 @@ describe('product words', () => {
             blockLines.indexOf(CONNECTOR_INSTALL),
             blockLines.indexOf('Without the plugins, register it by hand:'),
             blockLines.indexOf(BY_HAND),
-            blockLines.indexOf('Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you or the install script made it: with both, the 15 tools load twice. The `xns-storage` plugin carries no server, so it can go beside either.'),
+            blockLines.indexOf('Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you or the install script made it: with both, the tools load twice. The `xns-storage` plugin carries no server, so it can go beside either.'),
         ];
         expect(order.every((i) => i >= 0)).toBe(true);
         expect([...order].sort((a, b) => a - b)).toEqual(order);

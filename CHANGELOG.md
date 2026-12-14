@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.18.0] — 2026-12-14
+
+### Added
+
+- Eight tools for the data in the account: `list_buckets`, `list_objects` (paginated, `prefix` and
+  `delimiter`), `head_object`, `get_object`, `presign_url`, `create_bucket`, `put_object` and
+  `delete_object`. They sign S3 requests with the keys in the active profile of `~/.xns/credentials`
+  (`XNS_PROFILE` picks another profile) and send them to that profile's endpoint, or to `XNS_S3_ENDPOINT` when it is set, which overrides it.
+  - `get_object` returns UTF-8 text, JSON and Markdown up to 1 MiB inline; a larger or binary object
+    returns its metadata and a hint to use `presign_url`.
+  - `presign_url` makes a `GET` or `PUT` link valid 60 seconds to 7 days.
+  - `put_object` takes inline text (up to 1 MiB) or an absolute local `file_path`. It refuses files in
+    `~/.xns`, `~/.ssh`, `~/.aws` and similar key folders, and anything that is not a regular file.
+  - `delete_object` does nothing unless called with `confirm: true`.
+- A Relayer on a cloud server or another machine. `XNS_RELAYER_URL` (default `http://localhost:8888`)
+  sets the Relayer UI address for the tools that call it, and `XNS_S3_ENDPOINT` sets the S3 endpoint
+  (default: the profile's endpoint, else `http://localhost:9000`).
+- Dependency `@aws-sdk/s3-request-presigner`.
+
+### Changed
+
+- A host that is not loopback, private (RFC 1918) or `.local` must use `https://`. This applies to
+  `XNS_RELAYER_URL`, `XNS_S3_ENDPOINT`, and the endpoint in the profile. The server exits at start-up
+  on a bad variable; the S3 tools and `setup_cli_credentials` refuse before sending anything. A URL with a
+  user name or password is refused.
+- The tools that send the sign-in token to the Relayer UI never follow a redirect.
+- `setup_cli_credentials`: `ui_port` has no default and, when given, replaces the port of the configured
+  Relayer URL. The saved S3 endpoint is `XNS_S3_ENDPOINT` when set, else the Relayer host on `s3_port`.
+- `validateHostAllowlist` is unchanged. `verify_storage` still accepts only a loopback or private-network
+  Relayer, and `install_relayer` and `check_relayer_health` do not use the new variables.
+
 ## [0.17.0] — 2026-12-14
 
 ### Added

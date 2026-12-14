@@ -7,15 +7,35 @@
     "url": "https://github.com/xns-cloud/relayer-mcp",
     "source": "github"
   },
-  "version": "0.17.0",
+  "version": "0.18.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@xns-cloud/relayer-mcp",
-      "version": "0.17.0",
+      "version": "0.18.0",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "XNS_RELAYER_URL",
+          "description": "Relayer UI address. A host that is not localhost, private-network or .local must use https. Default http://localhost:8888.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "XNS_S3_ENDPOINT",
+          "description": "S3 endpoint for the file tools. Overrides the endpoint in the XNS profile. Same https rule. Default: the profile endpoint, else http://localhost:9000.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "XNS_PROFILE",
+          "description": "Profile in ~/.xns/credentials whose keys the file tools use. Default: the file's active profile.",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
     }
   ]
 }

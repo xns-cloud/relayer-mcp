@@ -61,6 +61,27 @@ describe('MCPB manifest: tool list matches what the server registers', () => {
     });
 });
 
+describe('configuration variables are declared where clients read them', () => {
+    const NAMES = ['XNS_RELAYER_URL', 'XNS_S3_ENDPOINT', 'XNS_PROFILE'];
+
+    test('manifest.json passes each variable from an optional user_config entry', () => {
+        for (const name of NAMES) {
+            const match = /^\$\{user_config\.(\w+)\}$/.exec(manifest.server.mcp_config.env?.[name] || '');
+            expect(match).not.toBeNull();
+            expect(manifest.user_config[match[1]]).toMatchObject({ type: 'string', required: false });
+        }
+    });
+
+    test('server.json lists each variable as optional', () => {
+        const declared = serverJson.packages[0].environmentVariables || [];
+        expect(declared.map((v) => v.name).sort()).toEqual([...NAMES].sort());
+        for (const v of declared) {
+            expect(v.isRequired).toBe(false);
+            expect(v.description).toBeTruthy();
+        }
+    });
+});
+
 describe('MCPB manifest: fields the directory review reads', () => {
     test('entry point exists on disk', () => {
         expect(fs.existsSync(path.join(repoRoot, manifest.server.entry_point))).toBe(true);
