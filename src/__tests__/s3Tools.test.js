@@ -227,6 +227,14 @@ describe('get_object', () => {
         expect(reply.size).toBe(42);
     });
 
+    test('an object whose GET type is binary is not returned inline even though the HEAD said text', async () => {
+        const s3Client = client({ headReply: head(), bytes: Buffer.from('hello'), getReply: { ContentType: 'image/png' } });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.bin' });
+        expect(reply).toMatchObject({ success: true, inline: false, content_type: 'image/png' });
+        expect(reply).not.toHaveProperty('content');
+        expect(reply.hint).toContain('presign_url');
+    });
+
     test('a 416 clears the type, ETag and time that the GET cannot establish', async () => {
         const s3Client = client({ headReply: head({ ContentLength: undefined, ETag: '"old"', LastModified: new Date(0) }), bytes: Buffer.alloc(0) });
         const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'empty.txt' });

@@ -128,6 +128,11 @@ module.exports = function registerGetObject(server, options = {}) {
                     last_modified: resp.LastModified ? new Date(resp.LastModified).toISOString() : null,
                     etag: resp.ETag || null,
                 };
+                // The object may have changed since the HEAD: judge the type the GET returned.
+                if (!looksLikeText(resp.ContentType, key)) {
+                    if (typeof resp.Body?.destroy === 'function') resp.Body.destroy();
+                    return jsonResult({ success: true, inline: false, ...got, hint: 'The object is not text, JSON or Markdown, so its content is not shown. Call presign_url with method GET for a download link.' });
+                }
                 const bytes = await readCapped(resp.Body, MAX_INLINE_BYTES + 1);
                 if (bytes.length > MAX_INLINE_BYTES) {
                     // The size above was missing or stale: report only what is known.
