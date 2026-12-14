@@ -490,7 +490,10 @@ describe('put_object', () => {
             expect(s3Client.send).not.toHaveBeenCalled();
         });
 
-        test('the file is opened non-blocking, and a FIFO swapped in is refused without hanging', async () => {
+        // FIFOs and O_NONBLOCK do not exist on Windows; the source falls back to `|| 0` there.
+        const fifoTest = process.platform === 'win32' || !fs.constants.O_NONBLOCK ? test.skip : test;
+
+        fifoTest('the file is opened non-blocking, and a FIFO swapped in is refused without hanging', async () => {
             const file = path.join(home, 'data.txt');
             fs.writeFileSync(file, 'public');
             const flags = [];
