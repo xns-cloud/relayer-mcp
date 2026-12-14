@@ -1,27 +1,43 @@
 'use strict';
 
-const { generateKeyPair, exportJWK, SignJWT, createLocalJWKSet } = require('jose');
+const crypto = require('crypto');
 
 const ISSUER = 'https://auth.example.test/realms/demo';
 const RESOURCE = 'https://mcp.example.test/mcp';
 const CLIENT_ID = 'xns-mcp';
+const KID = 'test-key';
 
-async function createSigner() {
-    const { publicKey, privateKey } = await generateKeyPair('RS256');
-    const jwk = { ...(await exportJWK(publicKey)), kid: 'test-key', alg: 'RS256', use: 'sig' };
-    const keyResolver = createLocalJWKSet({ keys: [jwk] });
+function encode(value) {
+    return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
 
-    async function sign(claims = {}, { key = privateKey, expiresIn = '10m' } = {}) {
-        const payload = { azp: CLIENT_ID, sub: 'user-1', ...claims };
-        const jwt = new SignJWT(payload)
-            .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
-            .setIssuer(ISSUER)
-            .setAudience(RESOURCE)
-            .setIssuedAt();
-        if (expiresIn !== null) jwt.setExpirationTime(expiresIn);
-        return jwt.sign(key);
+function rsaKeyPair() {
+    return crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+}
+
+/** Signs an arbitrary header and payload; the building block for odd tokens. */
+function signRaw(header, payload, privateKey) {
+    const input = `${encode(header)}.${encode(payload)}`;
+    const signature = crypto.sign('RSA-SHA256', Buffer.from(input), privateKey).toString('base64url');
+    return `${input}.${signature}`;
+}
+
+function createSigner() {
+    const { publicKey, privateKey } = rsaKeyPair();
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: KID, alg: 'RS256', use: 'sig' };
+    const jwksBody = JSON.stringify({ keys: [jwk] });
+    const fetchImpl = async () => ({ status: 200, text: async () => jwksBody });
+
+    // Claims set to undefined are dropped from the token, which is how a test removes one.
+    function sign(claims = {}, { key = privateKey, expiresInSeconds = 600 } = {}) {
+        const issuedAt = Math.floor(Date.now() / 1000);
+        const payload = {
+            iss: ISSUER, aud: RESOURCE, azp: CLIENT_ID, typ: 'Bearer', sub: 'user-1',
+            iat: issuedAt, exp: issuedAt + expiresInSeconds, ...claims,
+        };
+        return signRaw({ alg: 'RS256', typ: 'JWT', kid: KID }, payload, key);
     }
-    return { sign, keyResolver, privateKey };
+    return { sign, fetchImpl, privateKey, jwksBody };
 }
 
 function testConfig(overrides = {}) {
@@ -37,4 +53,4 @@ function testConfig(overrides = {}) {
     };
 }
 
-module.exports = { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID };
+module.exports = { createSigner, signRaw, rsaKeyPair, testConfig, ISSUER, RESOURCE, CLIENT_ID, KID };
