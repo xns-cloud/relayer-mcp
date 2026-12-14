@@ -3,7 +3,7 @@
 const { S3Client } = require('@aws-sdk/client-s3');
 const { credentialsPath, loadProfile } = require('./xnsCredentials');
 const { validateConfiguredRelayerUrl } = require('./hostAllowlist');
-const { DEFAULT_S3_ENDPOINT } = require('./relayerConfig');
+const { DEFAULT_S3_ENDPOINT, envValue } = require('./relayerConfig');
 
 const DEFAULT_REGION = 'us-east-1';
 
@@ -36,7 +36,7 @@ function createS3Session(options = {}) {
         try {
             profile = loadProfile(
                 options.credentialsPath || credentialsPath(),
-                options.profileName || env.XNS_PROFILE || undefined
+                options.profileName || envValue(env.XNS_PROFILE) || undefined
             );
         } catch (err) {
             if (err.code === 'NO_PROFILE') {
@@ -56,6 +56,10 @@ function createS3Session(options = {}) {
             endpoint,
             region: DEFAULT_REGION,
             forcePathStyle: true,
+            // Without these the SDK signs checksum parameters into presigned links, and the
+            // gateway answers them 403 SignatureDoesNotMatch.
+            requestChecksumCalculation: 'WHEN_REQUIRED',
+            responseChecksumValidation: 'WHEN_REQUIRED',
             credentials: { accessKeyId: profile.accessKeyId, secretAccessKey: profile.secretAccessKey },
         });
         return { client, endpoint };

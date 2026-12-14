@@ -25,7 +25,7 @@ module.exports = function registerPresignUrl(server, options = {}) {
         'presign_url',
         {
             title: 'Create presigned URL',
-            description: 'Create a time-limited link to download (GET) or upload (PUT) one object, for files too large or not text for get_object and put_object. Anyone holding the link can use it until it expires, so share it only with whoever should have access. Expiry is 60 seconds to 7 days, default 1 hour.',
+            description: 'Create a time-limited link to download (GET) or upload (PUT) one object, for files too large or not text for get_object and put_object. Anyone holding the link can use it until it expires, so share it only with whoever should have access. A PUT link lets anyone who holds it write that object, replacing what is there. A link to a localhost, private-network or .local endpoint works only on that machine or network. Expiry is 60 seconds to 7 days, default 1 hour.',
             inputSchema: {
                 bucket: bucketSchema,
                 key: keySchema,
@@ -33,7 +33,8 @@ module.exports = function registerPresignUrl(server, options = {}) {
                 expires_in: z.number().int().min(MIN_EXPIRY_SECONDS).max(MAX_EXPIRY_SECONDS).optional().default(DEFAULT_EXPIRY_SECONDS).describe(`Seconds the link stays valid, ${MIN_EXPIRY_SECONDS}-${MAX_EXPIRY_SECONDS} (default ${DEFAULT_EXPIRY_SECONDS})`),
             },
             annotations: {
-                readOnlyHint: true,
+                // Not read-only: a PUT link grants write access, and the hint is per tool, not per call.
+                readOnlyHint: false,
                 destructiveHint: false,
                 openWorldHint: true,
             },

@@ -39,7 +39,7 @@ const fixtureData = {
         { name: 'list_objects',          readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
         { name: 'head_object',           readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
         { name: 'get_object',            readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
-        { name: 'presign_url',           readOnlyHint: true,  destructiveHint: false, openWorldHint: true },
+        { name: 'presign_url',           readOnlyHint: false, destructiveHint: false, openWorldHint: true },
         { name: 'create_bucket',         readOnlyHint: false, destructiveHint: false, openWorldHint: true },
         { name: 'put_object',            readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
         { name: 'delete_object',         readOnlyHint: false, destructiveHint: true,  openWorldHint: true },
@@ -104,15 +104,15 @@ describe('E-A2 annotation-presence contract', () => {
         ]);
     });
 
-    // AC2: 12 read-only / 11 mutating
-    test('readOnlyHint split is 12 read-only / 11 mutating', () => {
+    // AC2: 11 read-only / 12 mutating
+    test('readOnlyHint split is 11 read-only / 12 mutating', () => {
         const readOnly = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.readOnlyHint === true);
         const mutating = Object.entries(registeredTools)
             .filter(([, t]) => t.annotations.readOnlyHint === false);
 
-        expect(readOnly).toHaveLength(12);
-        expect(mutating).toHaveLength(11);
+        expect(readOnly).toHaveLength(11);
+        expect(mutating).toHaveLength(12);
     });
 
     // All three hints must be explicitly set (not relying on spec defaults)

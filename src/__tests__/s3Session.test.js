@@ -53,6 +53,25 @@ describe('endpoint and profile choice', () => {
     });
 });
 
+describe('presigned links from the real presigner', () => {
+    test('carry no checksum parameters, which the gateway rejects as a bad signature', async () => {
+        seed({ version: 1, profiles: { default: profile('https://s3.example.com') } });
+        const { client } = createS3Session({ credentialsPath: credsPath, env: {} }).resolve();
+        expect(await client.config.requestChecksumCalculation()).toBe('WHEN_REQUIRED');
+        expect(await client.config.responseChecksumValidation()).toBe('WHEN_REQUIRED');
+
+        for (const method of ['GET', 'PUT']) {
+            let handler;
+            require('../tools/presignUrl')({ registerTool: (n, c, h) => { handler = h; } }, { credentialsPath: credsPath, env: {} });
+            const reply = JSON.parse((await handler({ bucket: 'alpha', key: 'a.txt', method, expires_in: 300 })).content[0].text);
+            expect(reply.success).toBe(true);
+            const params = [...new URL(reply.url).searchParams.keys()].map((k) => k.toLowerCase());
+            expect(params.filter((k) => k.startsWith('x-amz-checksum') || k === 'x-amz-sdk-checksum-algorithm')).toEqual([]);
+            expect(params).toContain('x-amz-signature');
+        }
+    });
+});
+
 describe('missing or unreadable keys', () => {
     test('no credentials file points at setup_cli_credentials', () => {
         expect(() => createS3Session({ credentialsPath: credsPath, env: {} }).resolve()).toThrow(/setup_cli_credentials/);
@@ -96,7 +115,7 @@ describe('https is required for a host that is not local or private', () => {
         expect(() => createS3Session({ credentialsPath: credsPath, env: {} }).resolve()).toThrow(/user name or password/);
     });
 
-    test.each(['http://localhost:9000', 'http://127.0.0.1:9000', 'http://10.1.2.3:9000', 'http://172.16.0.5:9000', 'http://192.168.1.9:9000', 'http://rxm.local:9000', 'https://s3.example.com'])('accepts %s', (endpoint) => {
+    test.each(['http://localhost:9000', 'http://127.0.0.1:9000', 'http://10.1.2.3:9000', 'http://172.16.0.5:9000', 'http://192.168.1.9:9000', 'http://relayer.local:9000', 'https://s3.example.com'])('accepts %s', (endpoint) => {
         seed({ version: 1, profiles: { default: profile(endpoint) } });
         expect(() => createS3Session({ credentialsPath: credsPath, env: {} }).resolve()).not.toThrow();
     });

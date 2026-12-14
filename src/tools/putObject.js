@@ -14,7 +14,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
 
 // Folders under the home directory that hold keys and tokens. A model that is steered by
 // text it read must not be able to upload them, so a file in or under one is refused.
-const PRIVATE_HOME_DIRS = ['.xns', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', path.join('.config', 'gcloud')];
+const PRIVATE_HOME_DIRS = ['.xns', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', '.claude', '.netrc', '.git-credentials', '.npmrc', path.join('.config', 'gcloud'), path.join('.config', 'gh')];
 
 function refusal(message) {
     return Object.assign(new Error(message), { userSafe: true });
@@ -22,7 +22,8 @@ function refusal(message) {
 
 function isInside(parent, child) {
     const rel = path.relative(parent, child);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    // A first segment that merely starts with ".." (a folder named "..x") is inside.
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 /**
@@ -44,7 +45,15 @@ function resolveUploadFile(filePath, homeDir) {
         realHome = homeDir;
     }
     for (const dir of PRIVATE_HOME_DIRS) {
-        if (isInside(path.join(realHome, dir), real) || isInside(path.join(homeDir, dir), real)) {
+        // A private folder may itself be a symlink (~/.ssh -> elsewhere): check where it
+        // really lives as well as where it is named.
+        const candidates = [path.join(realHome, dir), path.join(homeDir, dir)];
+        try {
+            candidates.push(fs.realpathSync(path.join(homeDir, dir)));
+        } catch {
+            // Not present: only the named locations apply.
+        }
+        if (candidates.some((candidate) => isInside(candidate, real))) {
             throw refusal(`file_path is inside ~/${dir.split(path.sep).join('/')}, which holds keys and tokens and is never uploaded.`);
         }
     }
@@ -67,7 +76,7 @@ module.exports = function registerPutObject(server, options = {}) {
         'put_object',
         {
             title: 'Upload object',
-            description: 'Upload an object to a bucket, from inline text in content (up to 1 MiB) or from a local file given as an absolute file_path. Give exactly one of the two. An existing object with the same key is replaced. Files in ~/.xns, ~/.ssh, ~/.aws and similar key folders are refused.',
+            description: 'Upload an object to a bucket, from inline text in content (up to 1 MiB) or from a local file given as an absolute file_path. Give exactly one of the two. An existing object with the same key is replaced. Files in ~/.xns, ~/.ssh, ~/.aws, ~/.claude, ~/.netrc and similar key folders and files are refused.',
             inputSchema: {
                 bucket: bucketSchema,
                 key: keySchema,

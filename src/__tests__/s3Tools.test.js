@@ -184,8 +184,30 @@ describe('get_object', () => {
     test('a body larger than the head said is not returned', async () => {
         const s3Client = client({ headReply: head({ ContentLength: 10 }), bytes: Buffer.alloc(MIB + 5, 97) });
         const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
-        expect(reply).toMatchObject({ inline: false, size: MIB + 5 });
+        expect(reply).toMatchObject({ inline: false, size: 10 });
         expect(reply).not.toHaveProperty('content');
+    });
+
+    test('the GET is bounded by a Range of the first 1 MiB plus one byte', async () => {
+        const s3Client = client({ headReply: head(), bytes: Buffer.from('hello') });
+        await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        const get = s3Client.send.mock.calls.map(([c]) => c).find((c) => c.constructor.name === 'GetObjectCommand');
+        expect(get.input.Range).toBe(`bytes=0-${MIB}`);
+    });
+
+    test('a missing ContentLength with a huge body is not buffered past the limit', async () => {
+        let produced = 0;
+        const stream = Readable.from((function* chunks() {
+            for (let i = 0; i < 64; i += 1) { produced += 256 * 1024; yield Buffer.alloc(256 * 1024, 97); }
+        })());
+        const s3Client = mockS3({
+            HeadObjectCommand: () => ({ ContentType: 'text/plain' }),
+            GetObjectCommand: () => ({ Body: stream }),
+        });
+        const reply = await register('getObject', { s3Client }).call({ bucket: 'alpha', key: 'a.txt' });
+        expect(reply).toMatchObject({ success: true, inline: false });
+        expect(reply).not.toHaveProperty('content');
+        expect(produced).toBeLessThan(16 * MIB / 4);
     });
 
     test('a binary type returns metadata and a hint, and never downloads', async () => {
@@ -247,6 +269,13 @@ describe('presign_url', () => {
         const reply = JSON.parse((await handler({ bucket: 'alpha', key: 'k', method: 'GET', expires_in: 9999999 })).content[0].text);
         expect(reply.success).toBe(false);
         expect(presign).not.toHaveBeenCalled();
+    });
+
+    test('the description says a PUT link grants write access and a localhost link is local only', () => {
+        const { config } = register('presignUrl', { s3Client: mockS3() });
+        expect(config.annotations.readOnlyHint).toBe(false);
+        expect(config.description).toMatch(/PUT link lets anyone who holds it write that object/);
+        expect(config.description).toMatch(/localhost.*works only on that machine/);
     });
 
     test('only GET and PUT are accepted', () => {
@@ -383,6 +412,42 @@ describe('put_object', () => {
         expect(s3Client.send).not.toHaveBeenCalled();
     });
 
+    test('refuses a file in a key folder that is itself a symlink', async () => {
+        const elsewhere = path.join(home, 'elsewhere');
+        fs.mkdirSync(elsewhere);
+        fs.writeFileSync(path.join(elsewhere, 'id_rsa'), 'secret');
+        fs.symlinkSync(elsewhere, path.join(home, '.ssh'));
+        const s3Client = putClient();
+        const viaLink = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: path.join(home, '.ssh', 'id_rsa') });
+        const direct = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: path.join(elsewhere, 'id_rsa') });
+        expect(viaLink.success).toBe(false);
+        expect(direct.success).toBe(false);
+        expect(direct.error).toContain('never uploaded');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test('refuses a file in a folder named ..x inside a key folder', async () => {
+        const file = path.join(home, '.aws', '..x', 'c');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'secret');
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+        expect(reply.success).toBe(false);
+        expect(reply.error).toContain('never uploaded');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    test.each(['.claude/settings.json', '.netrc', '.git-credentials', '.config/gh/hosts.yml', '.npmrc'])('refuses ~/%s', async (rel) => {
+        const file = path.join(home, rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'secret');
+        const s3Client = putClient();
+        const reply = await register('putObject', { s3Client, homeDir: home }).call({ bucket: 'alpha', key: 'k', file_path: file });
+        expect(reply.success).toBe(false);
+        expect(reply.error).toContain('never uploaded');
+        expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
     test('a folder whose name only starts like a key folder is allowed', async () => {
         const file = path.join(home, '.sshfoo', 'notes.txt');
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -426,10 +491,28 @@ describe('delete_object', () => {
 });
 
 describe('every S3 tool: an unexpected error', () => {
-    test('is logged on the server and not echoed to the model', async () => {
+    const CASES = [
+        ['listBuckets', {}],
+        ['listObjects', { bucket: 'alpha' }],
+        ['headObject', { bucket: 'alpha', key: 'k' }],
+        ['getObject', { bucket: 'alpha', key: 'k' }],
+        ['presignUrl', { bucket: 'alpha', key: 'k' }],
+        ['createBucket', { bucket: 'alpha' }],
+        ['putObject', { bucket: 'alpha', key: 'k', content: 'x' }],
+        ['deleteObject', { bucket: 'alpha', key: 'k', confirm: true }],
+    ];
+
+    test('the table covers every S3 tool module', () => {
+        const modules = fs.readdirSync(path.join(__dirname, '..', 'tools'))
+            .filter((f) => /^(listBuckets|listObjects|headObject|getObject|presignUrl|createBucket|putObject|deleteObject)\.js$/.test(f));
+        expect(CASES.map(([m]) => `${m}.js`).sort()).toEqual(modules.sort());
+    });
+
+    test.each(CASES)('%s logs it on the server and does not echo it to the model', async (moduleName, input) => {
         const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
-        const s3Client = mockS3({ ListBucketsCommand: () => { throw new Error('connect ECONNREFUSED key=SECRETVALUE'); } });
-        const reply = await register('listBuckets', { s3Client }).call({});
+        const boom = () => { throw new Error('connect ECONNREFUSED key=SECRETVALUE'); };
+        const s3Client = { send: jest.fn(async () => boom()) };
+        const reply = await register(moduleName, { s3Client, presign: async () => boom() }).call(input);
         expect(reply.success).toBe(false);
         expect(JSON.stringify(reply)).not.toContain('SECRETVALUE');
         expect(spy).toHaveBeenCalled();

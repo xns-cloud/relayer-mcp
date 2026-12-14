@@ -7,7 +7,7 @@
 - Eight tools for the data in the account: `list_buckets`, `list_objects` (paginated, `prefix` and
   `delimiter`), `head_object`, `get_object`, `presign_url`, `create_bucket`, `put_object` and
   `delete_object`. They sign S3 requests with the keys in the active profile of `~/.xns/credentials`
-  (`XNS_PROFILE` picks another profile) and send them to that profile's endpoint.
+  (`XNS_PROFILE` picks another profile) and send them to that profile's endpoint, or to `XNS_S3_ENDPOINT` when it is set, which overrides it.
   - `get_object` returns UTF-8 text, JSON and Markdown up to 1 MiB inline; a larger or binary object
     returns its metadata and a hint to use `presign_url`.
   - `presign_url` makes a `GET` or `PUT` link valid 60 seconds to 7 days.

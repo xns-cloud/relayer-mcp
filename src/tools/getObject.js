@@ -31,6 +31,24 @@ function decodeUtf8(bytes) {
     }
 }
 
+/** Read at most `limit` bytes of a response body; a stream is destroyed once it passes the limit. */
+async function readCapped(bodyStream, limit) {
+    if (typeof bodyStream[Symbol.asyncIterator] !== 'function') {
+        return (await bodyStream.transformToByteArray()).subarray(0, limit);
+    }
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of bodyStream) {
+        chunks.push(chunk);
+        total += chunk.length;
+        if (total >= limit) {
+            if (typeof bodyStream.destroy === 'function') bodyStream.destroy();
+            break;
+        }
+    }
+    return Buffer.concat(chunks).subarray(0, limit);
+}
+
 /**
  * Tool: get_object
  *
@@ -76,10 +94,12 @@ module.exports = function registerGetObject(server, options = {}) {
                     return jsonResult({ success: true, inline: false, ...meta, hint: 'The object is not text, JSON or Markdown, so its content is not shown. Call presign_url with method GET for a download link.' });
                 }
 
-                const resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-                const bytes = await resp.Body.transformToByteArray();
+                // Ask for one byte more than the limit: a larger object is then seen as larger
+                // without being buffered, even if the size above was missing or has changed.
+                const resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${MAX_INLINE_BYTES}` }));
+                const bytes = await readCapped(resp.Body, MAX_INLINE_BYTES + 1);
                 if (bytes.length > MAX_INLINE_BYTES) {
-                    return jsonResult({ success: true, inline: false, ...meta, size: bytes.length, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
+                    return jsonResult({ success: true, inline: false, ...meta, hint: `The object is larger than ${MAX_INLINE_BYTES} bytes, so its content is not shown. Call presign_url with method GET for a download link.` });
                 }
                 const content = decodeUtf8(bytes);
                 if (content === null) {

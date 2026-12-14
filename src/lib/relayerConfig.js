@@ -5,6 +5,12 @@ const { validateConfiguredRelayerUrl } = require('./hostAllowlist');
 const DEFAULT_RELAYER_URL = 'http://localhost:8888';
 const DEFAULT_S3_ENDPOINT = 'http://localhost:9000';
 
+/** An env value, trimmed; blank or an unfilled ${user_config.*} placeholder counts as unset. */
+function envValue(value) {
+    const text = (value || '').trim();
+    return /^\$\{.*\}$/.test(text) ? '' : text;
+}
+
 /**
  * Read the Relayer address the operator configured through the environment.
  *
@@ -19,8 +25,8 @@ const DEFAULT_S3_ENDPOINT = 'http://localhost:9000';
  * @returns {{ relayerUiBase: string, s3Endpoint: string|undefined }}
  */
 function resolveRelayerConfig(env = process.env) {
-    const relayerUiBase = (env.XNS_RELAYER_URL || '').trim().replace(/\/+$/, '') || DEFAULT_RELAYER_URL;
-    const s3Endpoint = (env.XNS_S3_ENDPOINT || '').trim().replace(/\/+$/, '') || undefined;
+    const relayerUiBase = envValue(env.XNS_RELAYER_URL).replace(/\/+$/, '') || DEFAULT_RELAYER_URL;
+    const s3Endpoint = envValue(env.XNS_S3_ENDPOINT).replace(/\/+$/, '') || undefined;
 
     const checks = [['XNS_RELAYER_URL', relayerUiBase]];
     if (s3Endpoint) checks.push(['XNS_S3_ENDPOINT', s3Endpoint]);
@@ -33,4 +39,4 @@ function resolveRelayerConfig(env = process.env) {
     return { relayerUiBase, s3Endpoint };
 }
 
-module.exports = { resolveRelayerConfig, DEFAULT_RELAYER_URL, DEFAULT_S3_ENDPOINT };
+module.exports = { resolveRelayerConfig, envValue, DEFAULT_RELAYER_URL, DEFAULT_S3_ENDPOINT };

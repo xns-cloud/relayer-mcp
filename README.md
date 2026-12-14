@@ -144,7 +144,7 @@ No separate install step required — npx fetches the package on demand.
 | 17 | `list_objects` | List objects in a bucket one page at a time, with `prefix`, `delimiter` (`/` gives folders as `common_prefixes`), `max_keys` and `continuation_token`. Read-only. |
 | 18 | `head_object` | Size, content type, last-modified date and ETag of one object, without downloading it. Read-only. |
 | 19 | `get_object` | Read an object inline when it is UTF-8 text, JSON or Markdown of at most 1 MiB. Anything larger or binary returns its metadata and a hint to use `presign_url`. Read-only. |
-| 20 | `presign_url` | A time-limited download (`GET`) or upload (`PUT`) link for one object, valid 60 seconds to 7 days (default 1 hour). Signed locally. Read-only. |
+| 20 | `presign_url` | A time-limited download (`GET`) or upload (`PUT`) link for one object, valid 60 seconds to 7 days (default 1 hour). Signed locally. A `PUT` link lets anyone holding it write that object, and a link to a localhost or private-network endpoint works only on that machine or network. |
 | 21 | `create_bucket` | Create a bucket. |
 | 22 | `put_object` | Upload inline text (up to 1 MiB) or a local file given as an absolute `file_path`. Replaces an object with the same key. Files in `~/.xns`, `~/.ssh`, `~/.aws` and similar key folders are refused. |
 | 23 | `delete_object` | Delete one object. Does nothing unless called with `confirm: true`, which the assistant sets only after you agree. |
@@ -171,7 +171,7 @@ After onboarding, tools 12-15 cover routine adjustments: `describe_settings` →
 
 ## Working with your files
 
-Tools 16-23 read and write the account's buckets and objects. They sign S3 requests with the keys in the active profile of `~/.xns/credentials` (the file `setup_cli_credentials` writes and the `xns` CLI reads) and send them to that profile's `endpoint`. Pick another profile with `XNS_PROFILE`. With no keys saved, they say so and point at `setup_cli_credentials`.
+Tools 16-23 read and write the account's buckets and objects. They sign S3 requests with the keys in the active profile of `~/.xns/credentials` (the file `setup_cli_credentials` writes and the `xns` CLI reads) and send them to that profile's `endpoint`, or to `XNS_S3_ENDPOINT` when it is set, which overrides the profile endpoint. Pick another profile with `XNS_PROFILE`. With no keys saved, they say so and point at `setup_cli_credentials`.
 
 ## Using a Relayer on a cloud server
 

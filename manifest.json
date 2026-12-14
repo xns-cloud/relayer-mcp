@@ -35,7 +35,32 @@
       "command": "node",
       "args": [
         "${__dirname}/src/index.js"
-      ]
+      ],
+      "env": {
+        "XNS_RELAYER_URL": "${user_config.xns_relayer_url}",
+        "XNS_S3_ENDPOINT": "${user_config.xns_s3_endpoint}",
+        "XNS_PROFILE": "${user_config.xns_profile}"
+      }
+    }
+  },
+  "user_config": {
+    "xns_relayer_url": {
+      "type": "string",
+      "title": "Relayer URL",
+      "description": "Relayer UI address. Leave empty for http://localhost:8888. A host that is not localhost, private-network or .local must use https.",
+      "required": false
+    },
+    "xns_s3_endpoint": {
+      "type": "string",
+      "title": "S3 endpoint",
+      "description": "S3 endpoint for the file tools. Leave empty to use the endpoint in your XNS profile. Same https rule.",
+      "required": false
+    },
+    "xns_profile": {
+      "type": "string",
+      "title": "XNS profile",
+      "description": "Profile in ~/.xns/credentials whose keys the file tools use. Leave empty for the active profile.",
+      "required": false
     }
   },
   "tools": [
