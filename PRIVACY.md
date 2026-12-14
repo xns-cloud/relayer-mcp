@@ -44,8 +44,13 @@ How XNS handles what those services receive is covered by the canonical policy a
   the process exits. They are never written to disk.
 - **S3 credentials** provisioned by `setup_cli_credentials` are written to
   `~/.xns/credentials`, mode `0600`, on your machine, for your CLI to use.
-- **Your stored objects never pass through this software's control path.** The Relayer you
-  host handles your data directly.
+- **Relayer management requests carry no stored objects.** The tools that set up and manage
+  the Relayer send it settings, claims and credentials, never your files.
+- **The file tools do pass object data through this process.** `get_object` returns an
+  object's text to the assistant in its reply (up to 1 MiB), and `put_object` reads the text
+  or the local file you name and uploads it to your S3 endpoint. These requests are signed
+  with your S3 keys and go to the endpoint you configured, not to XNS. `presign_url` makes
+  a link and sends no object data.
 
 Both are yours to delete at any time.
 
