@@ -69,7 +69,15 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                 const resolved = await resolvePublicAddress(target, { lookup, timeoutMs: dnsTimeoutMs });
                 const base = { hostname: target.hostname, port: target.port, address: resolved.address, family: resolved.family, request };
                 const root = await pinnedRequest({ ...base, method: 'GET', path: '/' });
-                const sts = await pinnedRequest({ ...base, method: 'POST', path: STS_PATH });
+                // Some gateways reset or time out on an unsigned POST. That must not discard the TLS
+                // and S3 facts already gathered, so this probe fails on its own.
+                let sts;
+                try {
+                    sts = stsVerdict(await pinnedRequest({ ...base, method: 'POST', path: STS_PATH }));
+                } catch (stsErr) {
+                    logError(`diagnose_relayer_endpoint sts probe failed: code=${stsErr.code || 'none'}`);
+                    sts = { status: null, answers: null, errorCode: null, note: `The token service check could not be completed: ${describeFailure(stsErr)}` };
+                }
                 return jsonResult({
                     host: target.hostname,
                     port: target.port,
@@ -77,7 +85,7 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                     tls: root.tls,
                     redirect: root.status >= 300 && root.status < 400 ? 'The endpoint redirected; the redirect was not followed.' : null,
                     s3Gateway: s3Verdict(root),
-                    sts: stsVerdict(sts),
+                    sts,
                 });
             } catch (err) {
                 if (err instanceof EndpointRefused) return failureResult(err.message);

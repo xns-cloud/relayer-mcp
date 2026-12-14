@@ -19,6 +19,10 @@ function fakeRequest(answers) {
         req.destroy = () => {};
         req.end = () => {
             const answer = answers.shift();
+            if (answer.failWith) {
+                req.emit('error', Object.assign(new Error(`connect ${answer.failWith} 93.184.216.34:443`), { code: answer.failWith }));
+                return;
+            }
             const res = new EventEmitter();
             res.statusCode = answer.status;
             res.headers = { 'content-type': answer.contentType || 'application/xml' };
@@ -156,6 +160,28 @@ describe('diagnose_relayer_endpoint: a public Relayer', () => {
             call.lookup('relayer.example.com', { all: true }, (_err, addresses) => { pinned = addresses; });
             expect(pinned).toEqual([{ address: '93.184.216.34', family: 4 }]);
         }
+    });
+
+    test.each([['ECONNRESET', 'the connection was closed early.'], ['ETIMEDOUT', 'it did not answer in time.']])('a token-service probe that fails with %s keeps the TLS and S3 results', async (failWith, sentence) => {
+        const logged = [];
+        const { request, calls } = fakeRequest([{ status: 403, body: s3Error }, { failWith }]);
+        const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        const result = await captureTool({ lookup, request, logError: (line) => logged.push(line) })({ url: 'https://relayer.example.com/' });
+        expect(result.isError).toBeUndefined();
+        const report = JSON.parse(result.content[0].text);
+        expect(report.tls.issuer).toBe('Test CA');
+        expect(report.s3Gateway).toEqual({ status: 403, answersAsS3: true, errorCode: 'AccessDenied' });
+        expect(report.sts).toEqual({ status: null, answers: null, errorCode: null, note: `The token service check could not be completed: ${sentence}` });
+        expect(calls).toHaveLength(2);
+        expect(logged).toEqual([`diagnose_relayer_endpoint sts probe failed: code=${failWith}`]);
+    });
+
+    test('a failure of the first probe still fails the whole check', async () => {
+        const { request } = fakeRequest([{ failWith: 'ECONNREFUSED' }]);
+        const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        const result = await captureTool({ lookup, request, logError: () => {} })({ url: 'https://relayer.example.com/' });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toBe('The endpoint could not be checked: the connection was refused.');
     });
 
     test('a redirect is reported and not followed', async () => {
