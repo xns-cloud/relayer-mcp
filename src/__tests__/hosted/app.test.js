@@ -93,7 +93,7 @@ describe('hosted app', () => {
     });
 
     test('a token from another client or without the audience gets 401', async () => {
-        const wrongClient = await signer.sign({ azp: 'console2' });
+        const wrongClient = await signer.sign({ azp: 'another-client' });
         expect((await post(rpc('tools/list', {}), wrongClient)).status).toBe(401);
         expect((await post(rpc('tools/list', {}), 'garbage')).status).toBe(401);
     });

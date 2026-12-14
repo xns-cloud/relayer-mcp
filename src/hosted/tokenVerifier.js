@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { InvalidTokenError, ServerError } = require('@modelcontextprotocol/sdk/server/auth/errors.js');
+const { readBodyCapped } = require('./boundedBody');
 
 const REQUIRED_ALGORITHM = 'RS256';
 const REQUIRED_TOKEN_TYPE = 'Bearer'; // Keycloak access tokens carry typ "Bearer"; ID and refresh tokens do not.
@@ -11,21 +12,29 @@ const JWKS_COOLDOWN_MS = 30000;
 const JWKS_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const JWKS_MAX_BYTES = 256 * 1024;
 const REJECTED = 'Token not accepted';
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 class KeyLoadError extends Error {}
 
-function decodeSegment(segment) {
-    return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+// One spelling per value: only the URL-safe alphabet, no padding, and no stray bits in the last
+// character (decoding and encoding again must give the same text).
+function decodeBase64url(segment) {
+    if (!BASE64URL.test(segment)) throw new Error('not base64url');
+    const bytes = Buffer.from(segment, 'base64url');
+    if (bytes.toString('base64url') !== segment) throw new Error('not canonical');
+    return bytes;
 }
 
 function parseToken(token) {
     const parts = typeof token === 'string' ? token.split('.') : [];
-    if (parts.length !== 3 || parts.some((part) => part === '')) throw new InvalidTokenError(REJECTED);
+    if (parts.length !== 3) throw new InvalidTokenError(REJECTED);
     try {
-        const header = decodeSegment(parts[0]);
-        const payload = decodeSegment(parts[1]);
-        if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') throw new Error('shape');
-        return { header, payload, signingInput: `${parts[0]}.${parts[1]}`, signature: Buffer.from(parts[2], 'base64url') };
+        const header = JSON.parse(decodeBase64url(parts[0]).toString('utf8'));
+        const payload = JSON.parse(decodeBase64url(parts[1]).toString('utf8'));
+        const signature = decodeBase64url(parts[2]);
+        const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+        if (!isObject(header) || !isObject(payload)) throw new Error('shape');
+        return { header, payload, signingInput: `${parts[0]}.${parts[1]}`, signature };
     } catch {
         throw new InvalidTokenError(REJECTED);
     }
@@ -36,14 +45,23 @@ function audienceIncludes(aud, resource) {
     return Array.isArray(aud) && aud.includes(resource);
 }
 
+// A key is usable for this service only when it is an RSA signature key, and says nothing
+// that contradicts RS256 (RFC 8725 section 3.1).
+function isUsableJwk(jwk) {
+    if (!jwk || jwk.kty !== 'RSA' || typeof jwk.kid !== 'string') return false;
+    if (jwk.use !== undefined && jwk.use !== 'sig') return false;
+    if (jwk.alg !== undefined && jwk.alg !== REQUIRED_ALGORITHM) return false;
+    return true;
+}
+
 /**
  * Checks a Keycloak access token: RS256 signature against the realm's published keys, type
  * Bearer, issuer, an audience that includes this resource, authorized party equal to the
  * configured client, expiry and a subject. Keys are fetched on first use and cached.
  *
  * A token that fails a check is an InvalidTokenError (401). A failure to obtain the keys
- * (network, TLS, a bad answer, a timeout) is a ServerError (500): the user's sign-in is fine
- * and signing in again cannot help.
+ * (network, TLS, a bad or empty answer, a timeout) is a ServerError (500): the user's sign-in
+ * is fine and signing in again cannot help. A bad answer never replaces keys already held.
  *
  * @param {object} options
  * @param {string} options.issuer
@@ -60,6 +78,7 @@ function createTokenVerifier(options) {
     let keys = new Map();
     let fetchedAt = 0;
     let attemptedAt = -Infinity;
+    let lastAttemptFailed = false;
     let inFlight = null;
 
     async function downloadKeys() {
@@ -72,56 +91,64 @@ function createTokenVerifier(options) {
         if (response.status !== 200) throw new KeyLoadError('bad status');
         let set;
         try {
-            const text = await response.text();
-            if (text.length > JWKS_MAX_BYTES) throw new Error('too large');
-            set = JSON.parse(text);
+            set = JSON.parse(await readBodyCapped(response, JWKS_MAX_BYTES));
         } catch {
             throw new KeyLoadError('unreadable');
         }
         if (!set || !Array.isArray(set.keys)) throw new KeyLoadError('invalid key set');
         const loaded = new Map();
         for (const jwk of set.keys) {
-            if (!jwk || jwk.kty !== 'RSA' || typeof jwk.kid !== 'string' || jwk.use === 'enc') continue;
+            if (!isUsableJwk(jwk)) continue;
             try {
                 loaded.set(jwk.kid, crypto.createPublicKey({ key: jwk, format: 'jwk' }));
             } catch {
                 continue;
             }
         }
+        if (loaded.size === 0) throw new KeyLoadError('no usable keys');
         return loaded;
     }
 
-    // One download at a time, at most one per cooldown, so unknown key ids cannot make this
-    // service hammer the identity provider.
     function refreshKeys() {
-        if (inFlight) return inFlight;
         attemptedAt = now();
         inFlight = downloadKeys().then((loaded) => {
             keys = loaded;
             fetchedAt = now();
+            lastAttemptFailed = false;
+        }, (err) => {
+            lastAttemptFailed = true;
+            throw err;
         }).finally(() => { inFlight = null; });
         return inFlight;
     }
 
+    // Downloads happen one at a time and at most once per cooldown, whether the cache has
+    // expired or the key id is unknown, so neither an outage nor made-up key ids can make this
+    // service hammer the identity provider. Callers that arrive during a download share it.
     async function keyFor(kid) {
-        const fresh = fetchedAt > 0 && now() - fetchedAt < JWKS_CACHE_MAX_AGE_MS;
-        if (fresh && keys.has(kid)) return keys.get(kid);
-        const mayRefresh = !fresh || now() - attemptedAt >= JWKS_COOLDOWN_MS;
-        if (mayRefresh) {
+        const known = keys.get(kid);
+        const cacheExpired = fetchedAt === 0 || now() - fetchedAt >= JWKS_CACHE_MAX_AGE_MS;
+        if (known && !cacheExpired) return known;
+
+        const downloadAllowed = inFlight !== null || now() - attemptedAt >= JWKS_COOLDOWN_MS;
+        if (downloadAllowed) {
             try {
-                await refreshKeys();
+                await (inFlight || refreshKeys());
             } catch (err) {
                 if (!(err instanceof KeyLoadError)) throw err;
-                if (keys.has(kid)) return keys.get(kid); // an old copy of a known key still verifies
-                throw new ServerError('Could not load the sign-in keys');
             }
         }
-        return keys.get(kid) || null;
+        const current = keys.get(kid);
+        if (current) return current; // an old copy of a known key still verifies
+        if (lastAttemptFailed || fetchedAt === 0) throw new ServerError('Could not load the sign-in keys');
+        return null;
     }
 
     async function verifyAccessToken(token) {
         const { header, payload, signingInput, signature } = parseToken(token);
-        if (header.alg !== REQUIRED_ALGORITHM || typeof header.kid !== 'string') throw new InvalidTokenError(REJECTED);
+        if (header.alg !== REQUIRED_ALGORITHM || header.crit !== undefined || typeof header.kid !== 'string') {
+            throw new InvalidTokenError(REJECTED);
+        }
         const key = await keyFor(header.kid);
         if (!key) throw new InvalidTokenError(REJECTED);
         if (!crypto.verify('RSA-SHA256', Buffer.from(signingInput), key, signature)) throw new InvalidTokenError(REJECTED);
@@ -134,6 +161,7 @@ function createTokenVerifier(options) {
             payload.typ === REQUIRED_TOKEN_TYPE,
             typeof payload.sub === 'string' && payload.sub !== '',
             typeof payload.exp === 'number' && payload.exp + CLOCK_TOLERANCE_SECONDS > nowSeconds,
+            typeof payload.iat === 'number' && payload.iat - CLOCK_TOLERANCE_SECONDS <= nowSeconds,
             payload.nbf === undefined || (typeof payload.nbf === 'number' && payload.nbf - CLOCK_TOLERANCE_SECONDS <= nowSeconds),
         ];
         if (!checks.every(Boolean)) throw new InvalidTokenError(REJECTED);

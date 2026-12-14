@@ -41,7 +41,7 @@ describe('hosted token verifier', () => {
         ['the wrong issuer', { iss: 'https://elsewhere.example.test/realms/demo' }],
         ['no audience', { aud: undefined }],
         ['an audience without the resource', { aud: 'https://mcp.example.test/other' }],
-        ['another client (azp)', { azp: 'console2' }],
+        ['another client (azp)', { azp: 'another-client' }],
         ['no azp', { azp: undefined }],
         ['an ID token (typ ID)', { typ: 'ID' }],
         ['a refresh token (typ Refresh)', { typ: 'Refresh' }],
@@ -67,14 +67,66 @@ describe('hosted token verifier', () => {
         await expect(verifier.verifyAccessToken(token)).rejects.toThrow('Token not accepted');
     });
 
-    test('refuses other algorithms, unsigned tokens and garbage', async () => {
-        const payload = { iss: ISSUER, aud: RESOURCE, azp: CLIENT_ID, typ: 'Bearer', sub: 'u', exp: 9999999999 };
-        const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-        await expect(verifier.verifyAccessToken(`${encode({ alg: 'none' })}.${encode(payload)}.`)).rejects.toThrow('Token not accepted');
-        await expect(verifier.verifyAccessToken(`${encode({ alg: 'HS256', kid: KID })}.${encode(payload)}.c2ln`)).rejects.toThrow('Token not accepted');
-        await expect(verifier.verifyAccessToken('not-a-token')).rejects.toThrow('Token not accepted');
-        await expect(verifier.verifyAccessToken('a.b.c')).rejects.toThrow('Token not accepted');
-        await expect(verifier.verifyAccessToken(undefined)).rejects.toThrow('Token not accepted');
+    // Each of these carries a genuine RS256 signature over its own header and payload, so only
+    // the check named in the test can refuse it.
+    const validClaims = () => ({ iss: ISSUER, aud: RESOURCE, azp: CLIENT_ID, typ: 'Bearer', sub: 'u', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 });
+
+    test.each(['none', 'HS256', 'RS512', 'ES256', undefined])('refuses header alg %s even with a valid signature', async (alg) => {
+        const token = signRaw({ alg, kid: KID }, validClaims(), signer.privateKey);
+        await expect(verifier.verifyAccessToken(token)).rejects.toThrow('Token not accepted');
+    });
+
+    test('the same token with alg RS256 is accepted, so the cases above fail only on alg', async () => {
+        await expect(verifier.verifyAccessToken(signRaw({ alg: 'RS256', kid: KID }, validClaims(), signer.privateKey))).resolves.toBeDefined();
+    });
+
+    test('refuses a header with crit', async () => {
+        const token = signRaw({ alg: 'RS256', kid: KID, crit: ['foo'], foo: 1 }, validClaims(), signer.privateKey);
+        await expect(verifier.verifyAccessToken(token)).rejects.toThrow('Token not accepted');
+    });
+
+    test.each([['a string', 'x'], ['far in the future', 9999999999], ['null', null]])('refuses an iat that is %s', async (_label, iat) => {
+        await expect(verifier.verifyAccessToken(signer.sign({ iat }))).rejects.toThrow('Token not accepted');
+    });
+
+    test('refuses a token with no iat', async () => {
+        await expect(verifier.verifyAccessToken(signer.sign({ iat: undefined }))).rejects.toThrow('Token not accepted');
+    });
+
+    test('refuses garbage and non-string tokens', async () => {
+        for (const bad of ['not-a-token', 'a.b.c', '', 12345, undefined, null, {}]) {
+            await expect(verifier.verifyAccessToken(bad)).rejects.toThrow('Token not accepted');
+        }
+    });
+
+    describe('strict base64url', () => {
+        const parts = () => signer.sign().split('.');
+        const standard = (segment) => Buffer.from(segment, 'base64url').toString('base64');
+
+        test('the unmodified token is accepted', async () => {
+            await expect(verifier.verifyAccessToken(parts().join('.'))).resolves.toBeDefined();
+        });
+
+        test.each([
+            ['padding on the signature', ([h, p, s]) => `${h}.${p}.${s}=`],
+            ['stray characters on the signature', ([h, p, s]) => `${h}.${p}.${s}!!`],
+            ['the standard alphabet on the signature', ([h, p, s]) => `${h}.${p}.${standard(s)}`],
+            ['a plus sign in the payload', ([h, p, s]) => `${h}.${p.slice(0, 4)}+${p.slice(5)}.${s}`],
+            ['padding on the header', ([h, p, s]) => `${h}=.${p}.${s}`],
+            ['a newline inside the payload', ([h, p, s]) => `${h}.${p.slice(0, 4)}\n${p.slice(4)}.${s}`],
+        ])('refuses %s', async (_label, build) => {
+            await expect(verifier.verifyAccessToken(build(parts()))).rejects.toThrow('Token not accepted');
+        });
+
+        test('refuses a signature spelled with non-canonical trailing bits', async () => {
+            const [h, p, s] = parts();
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+            // 256 bytes encode to 342 characters; the last carries 4 unused bits that must be zero.
+            const last = alphabet.indexOf(s[s.length - 1]);
+            const altered = alphabet[last ^ 1];
+            expect(Buffer.from(s.slice(0, -1) + altered, 'base64url').equals(Buffer.from(s, 'base64url'))).toBe(true);
+            await expect(verifier.verifyAccessToken(`${h}.${p}.${s.slice(0, -1)}${altered}`)).rejects.toThrow('Token not accepted');
+        });
     });
 });
 
@@ -119,7 +171,7 @@ describe('hosted token verifier: key loading', () => {
             now: () => clock,
             fetchImpl: async () => { fetches += 1; return { status: 200, text: async () => signer.jwksBody }; },
         });
-        const token = () => signer.sign({ exp: Math.floor(clock / 1000) + 600 });
+        const token = () => signer.sign({ exp: Math.floor(clock / 1000) + 600, iat: Math.floor(clock / 1000) });
         await verifier.verifyAccessToken(token());
         await verifier.verifyAccessToken(token());
         expect(fetches).toBe(1);
@@ -141,7 +193,7 @@ describe('hosted token verifier: key loading', () => {
                 return { status: 200, text: async () => signer.jwksBody };
             },
         });
-        const token = () => signer.sign({ exp: Math.floor(clock / 1000) + 600 });
+        const token = () => signer.sign({ exp: Math.floor(clock / 1000) + 600, iat: Math.floor(clock / 1000) });
         await verifier.verifyAccessToken(token());
         healthy = false;
         clock += 11 * 60 * 1000;
