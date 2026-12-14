@@ -112,7 +112,16 @@ describe('list_objects', () => {
     test('NoSuchBucket is reported', async () => {
         const s3Client = mockS3({ ListObjectsV2Command: () => { throw s3Error('NoSuchBucket', 404, 'The specified bucket does not exist'); } });
         const reply = await register('listObjects', { s3Client }).call({ bucket: 'missing' });
-        expect(reply).toEqual({ success: false, error: 'S3 returned 404 NoSuchBucket: The specified bucket does not exist' });
+        expect(reply).toEqual({ success: false, error: 'S3 returned 404 NoSuchBucket' });
+    });
+
+    test('endpoint text in an S3 error goes to the server log, not to the client', async () => {
+        const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const s3Client = mockS3({ ListObjectsV2Command: () => { throw s3Error('NoSuchBucket', 404, 'GET https://internal-s3.corp.example:9443/missing failed'); } });
+        const reply = await register('listObjects', { s3Client }).call({ bucket: 'missing' });
+        expect(JSON.stringify(reply)).not.toContain('internal-s3');
+        expect(spy.mock.calls.flat().join(' ')).toContain('internal-s3.corp.example');
+        spy.mockRestore();
     });
 });
 

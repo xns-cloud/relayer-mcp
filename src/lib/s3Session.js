@@ -86,8 +86,10 @@ function failureResult(toolName, err) {
     const status = err?.$metadata?.httpStatusCode;
     const name = typeof err?.name === 'string' ? err.name : '';
     if (status && name && name !== 'Error') {
-        const message = typeof err.message === 'string' && err.message && err.message !== 'UnknownError' ? `: ${err.message}` : '';
-        return jsonResult({ success: false, error: `S3 returned ${status} ${name}${message}` });
+        // The raw message can carry the endpoint host or a request URL: it goes to the server
+        // log, never to the client.
+        console.error(`[${toolName}] S3 returned ${status} ${name}: ${err.message}`);
+        return jsonResult({ success: false, error: `S3 returned ${status} ${name}` });
     }
     console.error(`[${toolName}] ${err && err.message ? err.message : String(err)}`);
     return jsonResult({
