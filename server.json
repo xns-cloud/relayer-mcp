@@ -4,15 +4,15 @@
   "description": "S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.",
   "websiteUrl": "https://xns.tech",
   "repository": {
-    "url": "https://gitlab.com/scpcorp/relayer-mcp",
-    "source": "gitlab"
+    "url": "https://github.com/xns-cloud/relayer-mcp",
+    "source": "github"
   },
-  "version": "0.16.0",
+  "version": "0.17.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@xns-cloud/relayer-mcp",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "transport": {
         "type": "stdio"
       }

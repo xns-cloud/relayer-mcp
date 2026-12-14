@@ -52,4 +52,23 @@ function environmentProbe(options = {}) {
     };
 }
 
-module.exports = { environmentProbe };
+/**
+ * True when this process runs inside a container: the RELAYER_MCP_IN_CONTAINER=1
+ * flag the Dockerfile sets, or the /.dockerenv or container-runtime cgroup signals
+ * from environmentProbe. The weaker probe signals (PID 1, no systemd) are not used.
+ *
+ * @param {object} [options]
+ * @param {object} [options.env] - Injected environment (testing)
+ * @param {function} [options.probe] - Injected environmentProbe (testing)
+ * @param {object} [options.fs] - Passed to environmentProbe (testing)
+ * @param {number} [options.pid] - Passed to environmentProbe (testing)
+ * @returns {boolean}
+ */
+function isInContainer(options = {}) {
+    const env = options.env || process.env;
+    if (env.RELAYER_MCP_IN_CONTAINER === '1') return true;
+    const { signals } = (options.probe || environmentProbe)({ fs: options.fs, pid: options.pid });
+    return signals.some((signal) => signal.startsWith('/.dockerenv') || signal.startsWith('/proc/1/cgroup'));
+}
+
+module.exports = { environmentProbe, isInContainer };

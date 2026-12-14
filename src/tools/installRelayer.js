@@ -161,6 +161,7 @@ function checkComposeUrl(url) {
     // Only plain DNS names and IP literals. Node accepts characters such as "{" in a
     // hostname that curl reads as syntax, so the host curl contacts could differ.
     if (!/^([a-z0-9-]+\.)*[a-z0-9-]+$|^\[[0-9a-f:.]+\]$/.test(hostname)) return { allowed: false, host: hostname };
+    // The compose runs as root: host.docker.internal is not accepted here.
     return { allowed: validateHostAllowlist(url).allowed, host: hostname };
 }
 
@@ -288,19 +289,70 @@ function errorResponse(error) {
     };
 }
 
+// Set by the Dockerfile. A container has no Docker daemon of its own, and the host's
+// socket is normally not mounted into it, so a missing daemon here is expected.
+const IN_CONTAINER_ENV = 'RELAYER_MCP_IN_CONTAINER';
+
+const DOCKER_SOCKET_PATH = '/var/run/docker.sock';
+
+// WHY is what this process saw; it is named so the sentence matches the case it fires on.
+function inContainerSentence(why) {
+    return `This MCP server is running inside a container, and the Docker daemon is not reachable from here (${why}), so nothing was written and nothing was started. install_relayer sets up the Relayer on the machine that runs this server, so run the Relayer on the host: call install_relayer, check_relayer_health and setup_cli_credentials from an MCP server started directly on the host (npx -y @xns-cloud/relayer-mcp@latest), or install the Relayer there yourself. Once it runs, verify_storage works from this container with the access keys setup_cli_credentials saved in ~/.xns/credentials on the host: pass access_key_id, secret_access_key and endpoint as http://host.docker.internal:<s3_port>. That needs the container started with --add-host=host.docker.internal:host-gateway, and a Relayer that listens on an address the host gateway reaches (not bind_address 127.0.0.1).`;
+}
+
 /**
- * True when `docker info` is refused by the socket's permissions. Any other
- * outcome (success, daemon down, a mock without docker()) returns false and
- * the install carries on as before; the later step reports its own cause.
+ * The socket path of the Docker endpoint this process would use, when that path
+ * is missing; otherwise null. DOCKER_HOST wins, then the active Docker context's
+ * endpoint, then the default socket. An endpoint that is not a unix:// path (tcp,
+ * ssh) exists as far as this check can tell, so it is never "absent".
  */
-async function socketDenied(docker) {
-    if (!docker || typeof docker.docker !== 'function') return false;
+function absentDockerSocket(env, socketExists, contextEndpoint) {
+    const selected = env.DOCKER_HOST || contextEndpoint || null;
+    if (selected && !selected.startsWith('unix://')) return null;
+    const socketPath = selected ? selected.slice('unix://'.length) : DOCKER_SOCKET_PATH;
+    return socketExists(socketPath) ? null : socketPath;
+}
+
+/**
+ * The reason to give for "run the Relayer on the host", or null when the old
+ * advice (start Docker) fits better.
+ *
+ * - The image flag is certain: any unreachable daemon gets the host advice.
+ * - A container only guessed from /.dockerenv or the cgroup may be docker-in-docker
+ *   whose daemon has not started, or an LXC machine with systemd, where starting
+ *   Docker is the right advice. It gets the host advice only when the docker
+ *   command is missing, or the daemon is down and its socket is absent.
+ */
+function hostAdviceReason({ certain, probed, probe, socketAbsent }) {
+    if (!probe.unreachable) return null;
+    if (certain) return probe.noCli ? 'no docker command' : 'the Docker daemon refused the connection';
+    if (!probed) return null;
+    if (probe.noCli) return 'no docker command';
+    const absent = socketAbsent();
+    return absent ? `no ${absent}` : null;
+}
+
+/**
+ * One `docker info` call, classified once. Returns { denied, unreachable, noCli }:
+ * denied when the socket refuses this user's permissions; unreachable when there
+ * is no daemon to talk to (docker command absent, or the daemon refuses the
+ * connection). Any other outcome (success, a mock without docker()) is neither,
+ * and the install carries on; the later step reports its own cause.
+ */
+async function probeDocker(docker) {
+    const reachable = { denied: false, unreachable: false, noCli: false };
+    if (!docker || typeof docker.docker !== 'function') return reachable;
     try {
         await docker.docker(['info', '--format', '{{.ServerVersion}}']);
-        return false;
+        return reachable;
     } catch (err) {
         console.error(`[install_relayer] docker info preflight: ${err.message}`);
-        return classifyDockerFailure(err)?.key === 'permission_denied';
+        const cause = classifyDockerFailure(err)?.key;
+        return {
+            denied: cause === 'permission_denied',
+            unreachable: err.code === 'ENOENT' || cause === 'daemon_stopped',
+            noCli: err.code === 'ENOENT',
+        };
     }
 }
 
@@ -331,6 +383,12 @@ function withPortLines(fetchedEnv, portLines) {
 module.exports = function registerInstallRelayer(server, options = {}) {
     const docker = options.dockerUtil || createDockerUtil(options);
     const _execFile = options.execFile;
+    const env = options.env || process.env;
+    // Certain: the image flag (or a caller that says so). Probed: a container guessed
+    // from /.dockerenv or the cgroup, which includes the certain case.
+    const inContainer = options.inContainer ?? env[IN_CONTAINER_ENV] === '1';
+    const containerProbed = inContainer || options.containerProbed === true;
+    const socketExists = options.socketExists || require('fs').existsSync;
     const fsp = options.fs || require('fs').promises;
     const channelComposeUrl = options.channelComposeUrl || CHANNEL_COMPOSE_URL;
     // The .env lives beside the compose it configures.
@@ -393,8 +451,20 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // A socket that refuses this user would make the existing-install
                 // lookup below read "no container" and the install fail later at
                 // compose up. Name the cause now, before anything is written.
-                if (await socketDenied(docker)) {
+                const dockerProbe = await probeDocker(docker);
+                if (dockerProbe.denied) {
                     return errorResponse(`Relayer installation failed: ${DOCKER_GROUP_SENTENCE}`);
+                }
+
+                // Inside a container with no reachable daemon: say what to do instead.
+                const hostAdvice = hostAdviceReason({
+                    certain: inContainer,
+                    probed: containerProbed,
+                    probe: dockerProbe,
+                    socketAbsent: () => absentDockerSocket(env, socketExists, dockerHost.endpoint),
+                });
+                if (hostAdvice) {
+                    return errorResponse(`Relayer installation failed: ${inContainerSentence(hostAdvice)}`);
                 }
 
                 // Preflight: install_relayer is for FRESH installs only — it does

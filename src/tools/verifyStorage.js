@@ -84,7 +84,7 @@ module.exports = function registerVerifyStorage(server, options = {}) {
             const baseUrl = relayer_ui_url.replace(/\/+$/, '');
 
             try {
-                const hostCheck = validateHostAllowlist(baseUrl);
+                const hostCheck = validateHostAllowlist(baseUrl, { allowContainerHost: true });
                 if (!hostCheck.allowed) {
                     throw safeError(`relayer_ui_url rejected: ${hostCheck.reason}`);
                 }

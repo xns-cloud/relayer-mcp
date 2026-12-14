@@ -460,6 +460,39 @@ describe('verify_storage', () => {
         expect(parsed.success).toBe(true);
     });
 
+    test('host.docker.internal relayer_ui_url accepted (the host seen from a container)', async () => {
+        const httpMock = createMintingHttpMock();
+        const handler = registerWithOptions({
+            httpClient: httpMock,
+            createS3Client: () => createPassingS3Mock(),
+        });
+
+        const result = await handler({
+            muse_token: 'jwt',
+            relayer_ui_url: 'http://host.docker.internal:8888',
+            endpoint: 'http://host.docker.internal:9000',
+        });
+
+        expect(JSON.parse(result.content[0].text).success).toBe(true);
+    });
+
+    test('a host.docker.internal lookalike relayer_ui_url is rejected before any HTTP call', async () => {
+        const httpMock = createMintingHttpMock();
+        const handler = registerWithOptions({
+            httpClient: httpMock,
+            createS3Client: () => createPassingS3Mock(),
+        });
+
+        const result = await handler({
+            muse_token: 'jwt',
+            relayer_ui_url: 'http://host.docker.internal.evil.com:8888',
+            endpoint: 'http://localhost:9000',
+        });
+
+        expect(result.isError).toBe(true);
+        expect(httpMock.post).not.toHaveBeenCalled();
+    });
+
     test('192.168.x relayer_ui_url accepted', async () => {
         const httpMock = createMintingHttpMock();
         const handler = registerWithOptions({

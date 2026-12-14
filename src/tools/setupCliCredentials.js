@@ -11,6 +11,7 @@ const { createTokenManager } = require('../lib/ensureToken');
 const { NO_REDIRECT_TOKEN_CONFIG } = require('../lib/hostAllowlist');
 
 const DEFAULT_UI_PORT = 8888;
+const DEFAULT_S3_PORT = 9000;
 const RELAYER_UI_BASE = `http://localhost:${DEFAULT_UI_PORT}`;
 
 // The Relayer user, its policy, and the profile used when `default` already holds keys.
@@ -194,6 +195,7 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
             inputSchema: {
                 installation_id: z.string().optional().default('').describe('Installation ID from check_claim_status STATE_3 result — used as cost_center_id in credentials'),
                 ui_port: z.number().int().min(1).max(65535).optional().default(DEFAULT_UI_PORT).describe('Relayer UI port, if install_relayer was run with a ui_port other than 8888. Only the port is chosen; the host is always this machine.'),
+                s3_port: z.number().int().min(1).max(65535).optional().default(DEFAULT_S3_PORT).describe('Relayer S3 port, if install_relayer was run with an s3_port other than 9000. It is the port written into the saved S3 endpoint.'),
             },
             annotations: {
                 readOnlyHint: false,
@@ -201,7 +203,7 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
                 openWorldHint: true,
             },
         },
-        async ({ installation_id, ui_port = DEFAULT_UI_PORT }) => {
+        async ({ installation_id, ui_port = DEFAULT_UI_PORT, s3_port = DEFAULT_S3_PORT }) => {
             // DECISION: the server's own sign-in token is never sent to a caller-chosen
             // host. The request goes only to the server-owned Relayer UI base, the same
             // base get_host_tags uses; the tool takes no URL input. The caller picks
@@ -277,13 +279,13 @@ module.exports = function registerSetupCliCredentials(server, options = {}) {
 
                 keysIssued = true;
 
-                // Step 3: derive S3 endpoint (same host, port 9000).
+                // Step 3: derive S3 endpoint (same host, the S3 port the Relayer publishes).
                 // Parse rather than regex-replace: the old `.replace(/:(\d+)(\/|$)/, ...)`
                 // only rewrote an EXISTING :port slot, so a portless URL kept 80/443, a
                 // query or fragment survived into the persisted endpoint, and a ':digits'
                 // sequence in the PATH could be rewritten instead of the port (MR !33).
                 const s3Url = new URL(relayerUiBase);
-                s3Url.port = '9000';
+                s3Url.port = String(s3_port);
                 s3Url.username = '';
                 s3Url.password = '';
                 s3Url.search = '';

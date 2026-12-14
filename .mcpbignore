@@ -14,3 +14,5 @@ node_modules/**/tests/
 node_modules/**/*.md
 node_modules/**/*.ts
 node_modules/**/.bin/
+Dockerfile
+.dockerignore

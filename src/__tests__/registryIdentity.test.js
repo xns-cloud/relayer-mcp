@@ -64,14 +64,16 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
         expect(pkg.version).toMatch(/^\d+\.\d+\.\d+/);
     });
 
-    // DC7 (PRD §7:100): if the repository URL ever moves to GitHub, package.json
-    // repository + bugs AND server.json repository must move in the same commit.
-    // This test doesn't care WHICH host — only that all four agree.
-    test('DC7: repository host agrees across package.json (repository + bugs) and server.json', () => {
+    // package.json stays on GitLab: npm trusted publishing runs from GitLab CI and
+    // checks that repository. server.json names the GitHub mirror, which is what the
+    // GitHub and VS Code MCP catalogs list. The two are deliberately different.
+    test('package.json (repository + bugs) agree on GitLab; server.json names the GitHub mirror', () => {
         const pkgRepoHost = hostOf(pkg.repository.url);
 
+        expect(pkgRepoHost).toBe('gitlab.com');
         expect(hostOf(pkg.bugs.url)).toBe(pkgRepoHost);
-        expect(hostOf(serverJson.repository.url)).toBe(pkgRepoHost);
+        expect(serverJson.repository.url).toBe('https://github.com/xns-cloud/relayer-mcp');
+        expect(serverJson.repository.source).toBe('github');
     });
 
     test('server.json repository.source matches the repository host', () => {
