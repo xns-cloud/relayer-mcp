@@ -13,7 +13,7 @@ const DAEMON_DOWN = 'Cannot connect to the Docker daemon at unix:///var/run/dock
 
 // `info` fails the way the real CLI does: ENOENT when the docker command is absent,
 // otherwise the daemon-down text on stderr.
-function build({ inContainer, infoFailure, containerProbed, socketExists, env, contextEndpoint = 'unix:///var/run/docker.sock' }) {
+function build({ inContainer, infoFailure, containerProbed, socketExists, env = {}, contextEndpoint = 'unix:///var/run/docker.sock' }) {
     const dockerExec = jest.fn((cmd, args, opts, cb) => {
         if (args[0] === 'info' && infoFailure === 'no-cli') {
             const err = new Error('spawn docker ENOENT');
