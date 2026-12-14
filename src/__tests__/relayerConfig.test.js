@@ -64,6 +64,24 @@ describe('validateConfiguredRelayerUrl', () => {
         expect(verdict.reason).toContain('https://');
     });
 
+    test.each([
+        'https://relayer.example.com?x=1', 'https://relayer.example.com/?x=1', 'https://relayer.example.com/#frag',
+        'https://relayer.example.com#', 'https://relayer.example.com/?', 'http://localhost:8888/?a=b',
+    ])('refuses %s: a query or fragment would swallow the appended path', (url) => {
+        const verdict = validateConfiguredRelayerUrl(url);
+        expect(verdict.allowed).toBe(false);
+        expect(verdict.reason).toContain('query string or fragment');
+    });
+
+    test.each(['https://relayer.example.com', 'https://relayer.example.com/', 'https://example.com/relayer/ui', 'http://localhost:8888/prefix'])('keeps %s: an origin or a path prefix', (url) => {
+        expect(validateConfiguredRelayerUrl(url).allowed).toBe(true);
+    });
+
+    test('XNS_RELAYER_URL and XNS_S3_ENDPOINT with a query string stop the server config', () => {
+        expect(() => resolveRelayerConfig({ XNS_RELAYER_URL: 'https://relayer.example.com/?a=1' })).toThrow(/query string or fragment/);
+        expect(() => resolveRelayerConfig({ XNS_S3_ENDPOINT: 'https://s3.example.com#x' })).toThrow(/query string or fragment/);
+    });
+
     test('a decimal or hex IP spelling of a public address is judged as the address it is', () => {
         // WHATWG URL turns 0x08080808 into 8.8.8.8, a public host: http must be refused.
         expect(validateConfiguredRelayerUrl('http://0x08080808').allowed).toBe(false);

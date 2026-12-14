@@ -155,12 +155,14 @@ describe('the persisted S3 endpoint is derived, not string-patched', () => {
         ['http://localhost:8888', 'http://localhost:9000'],
         ['http://192.168.1.50', 'http://192.168.1.50:9000'],      // was http://192.168.1.50 (port 80)
         ['http://myhost.local', 'http://myhost.local:9000'],       // was port 80
-        ['http://10.0.0.5:8888?x=1', 'http://10.0.0.5:9000'],      // query no longer persisted
-        ['http://10.0.0.5:8888#f', 'http://10.0.0.5:9000'],        // fragment no longer persisted
         ['http://10.0.0.5/x:123/y', 'http://10.0.0.5:9000/x:123/y'], // path no longer rewritten
         ['http://10.0.0.5:8888/sub', 'http://10.0.0.5:9000/sub'],  // real path preserved
     ])('%s -> %s', async (input, expected) => {
         expect(await endpointFor(input)).toBe(expected);
+    });
+
+    test.each(['http://10.0.0.5:8888?x=1', 'http://10.0.0.5:8888#f'])('%s is refused: a query or fragment would swallow the API path', async (input) => {
+        expect(await endpointFor(input)).toBeUndefined();
     });
 
     test('always targets port 9000', async () => {
