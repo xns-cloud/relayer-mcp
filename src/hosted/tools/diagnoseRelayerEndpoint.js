@@ -81,9 +81,9 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                 });
             } catch (err) {
                 if (err instanceof EndpointRefused) return failureResult(err.message);
-                // The raw error goes to stderr (code and message only, never the URL); the
-                // caller gets one of a few fixed sentences.
-                logError(`diagnose_relayer_endpoint failed: code=${err.code || 'none'} message=${err.message}`);
+                // Only the error code goes to stderr: never the URL, an address or a port. The caller
+                // gets one of a few fixed sentences.
+                logError(`diagnose_relayer_endpoint failed: code=${err.code || 'none'}`);
                 return failureResult(`The endpoint could not be checked: ${describeFailure(err)}`);
             }
         }

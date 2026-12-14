@@ -6,7 +6,10 @@ const net = require('net');
 // The hosted connector may only probe public internet hosts. This is the opposite of the local
 // allowlist (src/lib/hostAllowlist.js), which permits only loopback, private and .local hosts.
 
-const DNS_TIMEOUT_MS = 3000;
+const DNS_TIMEOUT_MS = 4000;
+const RESOLVER_TIMEOUT_MS = 1500;
+const RESOLVER_TRIES = 2;
+const TIMEOUT_CODES = new Set(['ETIMEOUT', 'ETIMEDOUT']);
 
 const IPV4_BLOCKED = [
     ['0.0.0.0', 8, 'unspecified'],
@@ -110,6 +113,24 @@ function parsePublicHttpsUrl(rawUrl) {
     return { url, hostname, port, literalIp };
 }
 
+class LookupTimeout extends Error {}
+
+let sharedResolver = null;
+
+// c-ares does its own network I/O, so a slow name never ties up the thread pool that the
+// key download's own lookups need. A and AAAA are asked for together; either alone is enough.
+async function resolveAddresses(hostname) {
+    if (!sharedResolver) sharedResolver = new dns.promises.Resolver({ timeout: RESOLVER_TIMEOUT_MS, tries: RESOLVER_TRIES });
+    const [v4, v6] = await Promise.allSettled([sharedResolver.resolve4(hostname), sharedResolver.resolve6(hostname)]);
+    const answers = [];
+    if (v4.status === 'fulfilled') answers.push(...v4.value.map((address) => ({ address, family: 4 })));
+    if (v6.status === 'fulfilled') answers.push(...v6.value.map((address) => ({ address, family: 6 })));
+    if (answers.length > 0) return answers;
+    const timedOut = [v4, v6].some((result) => result.status === 'rejected' && TIMEOUT_CODES.has(result.reason && result.reason.code));
+    if (timedOut) throw new LookupTimeout('resolver timed out');
+    throw new Error('no records');
+}
+
 /**
  * Resolves the host and requires EVERY answer to be a public address, so a name that
  * returns one public and one private record is refused. Returns the address to connect to.
@@ -119,20 +140,21 @@ function parsePublicHttpsUrl(rawUrl) {
  * @returns {Promise<{address:string, family:number, all:string[]}>}
  */
 async function resolvePublicAddress(target, options = {}) {
-    const lookup = options.lookup || dns.promises.lookup;
+    const lookup = options.lookup || resolveAddresses;
     let answers;
     if (target.literalIp) {
         answers = [{ address: target.literalIp, family: net.isIPv6(target.literalIp) ? 6 : 4 }];
     } else {
-        // getaddrinfo runs on the shared thread pool, so a slow name must not wait for ever.
+        // The resolver has its own time limit; this timer is the backstop for any other lookup.
         let timer;
         const timedOut = new Promise((_resolve, reject) => {
-            timer = setTimeout(() => reject(new Error('lookup timed out')), options.timeoutMs ?? DNS_TIMEOUT_MS);
+            timer = setTimeout(() => reject(new LookupTimeout('lookup timed out')), options.timeoutMs ?? DNS_TIMEOUT_MS);
         });
         try {
             answers = await Promise.race([lookup(target.hostname, { all: true, verbatim: true }), timedOut]);
-        } catch {
-            throw new EndpointRefused('The host name did not resolve in time.');
+        } catch (err) {
+            const slow = err instanceof LookupTimeout || TIMEOUT_CODES.has(err && err.code);
+            throw new EndpointRefused(slow ? 'The host name did not resolve in time.' : 'The host name does not resolve.');
         } finally {
             clearTimeout(timer);
         }

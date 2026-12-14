@@ -118,6 +118,8 @@ describe('diagnose_relayer_endpoint: addresses that must be refused', () => {
         expect(result.content[0].text).not.toContain('93.184.216.34');
         expect(logged.join('')).toContain('ECONNREFUSED');
         expect(logged.join('')).not.toContain('relayer.example.com');
+        expect(logged.join('')).not.toMatch(/93\.184|443|connect /);
+        expect(logged).toEqual(['diagnose_relayer_endpoint failed: code=ECONNREFUSED']);
     });
 
     test('a name that does not resolve is refused without a request', async () => {
