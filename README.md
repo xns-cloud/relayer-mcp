@@ -255,6 +255,18 @@ The short version:
 - **Credentials stay on your network.** `verify_storage` runs the Relayer host you pass through an allowlist (`localhost`, loopback, RFC 1918, `*.local`) before sending a token, and `setup_cli_credentials` takes no URL and sends its token only to the server's own Relayer UI. `check_relayer_health` sends plain HTTP health probes, with no credentials, to the Docker host or the `host` you pass, which is not limited to private addresses, `install_relayer` downloads a `compose_url` override only from https on `releases.xns.tech`, a `file://` URL, or a loopback, private-network or `.local` host, and the S3 test in `verify_storage` goes to the `endpoint` you pass (requests are signed, so the secret key is never sent). Otherwise the public hosts contacted are the three XNS services `auth.xns.tech`, `console.xns.tech` and `releases.xns.tech`, and Docker Hub for the `prom/node-exporter` image that an install pulls.
 - **Your stored objects never pass through it.** The Relayer you host handles your data directly.
 
+## Hosted connector (source only)
+
+`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves five read-only tools
+over stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension.
+Every request carries an OAuth bearer token that is checked against the identity provider's public
+keys (issuer, audience, authorized party, expiry, subject). Build it with `Dockerfile.hosted`.
+
+Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
+`KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`.
+`GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price and
+template files.
+
 ## Desktop extension (MCPB)
 
 The same server ships as an [MCP Bundle](https://github.com/anthropics/mcpb) for one-click install in Claude Desktop. Build it from a clean checkout:
