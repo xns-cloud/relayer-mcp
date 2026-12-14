@@ -1,0 +1,29 @@
+# The hosted connector: stateless streamable HTTP, one bearer token per request.
+#   docker build -f Dockerfile.hosted -t relayer-mcp-hosted .
+#   docker run --rm -p 8080:8080 --read-only relayer-mcp-hosted
+# Settings are environment variables (see src/hosted/config.js). The image holds no secret.
+# The stdio server keeps its own Dockerfile.
+FROM node:24-alpine
+
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+COPY hosted/package.json hosted/package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+COPY src/lib/nodeVersion.js ./src/lib/nodeVersion.js
+# src/hosted/data holds read-only copies of the price lists and the cloud-init template;
+# src/hosted/data/SOURCES.md says where each came from.
+COPY src/hosted ./src/hosted
+
+# The node image ships an unprivileged "node" user.
+USER node
+
+ENV PORT=8080
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" || exit 1
+
+ENTRYPOINT ["node", "src/hosted/index.js"]

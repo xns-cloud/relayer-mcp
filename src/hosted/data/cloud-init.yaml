@@ -1,0 +1,84 @@
+#cloud-config
+# Installs a standalone XNS Relayer on a fresh Ubuntu 24.04 server.
+#
+# The published install script refuses to run as root, so this creates a
+# "relayer" account with passwordless sudo and runs the script as that account.
+# The script installs Docker Engine, fetches the release compose file into
+# /opt/xns-relayer and starts the Relayer. The dashboard then answers on
+# port 8888 and the S3 API on port 9000.
+#
+# Port 9443 (HTTPS) is NOT served after this file runs. The Relayer binds it
+# only once a certificate is installed, and its built-in Let's Encrypt support
+# is started from the dashboard after you claim the Relayer (Certificates page,
+# DNS-01 through Cloudflare). See "Run on a cloud server" in the README.
+#
+# Optional HTTPS on 443: put your domain in /etc/xns-relayer/domain below (the
+# Terraform examples do this from their `domain` variable). With a domain, a
+# Caddy container gets a Let's Encrypt certificate by HTTP-01 and proxies S3 to
+# the Relayer on 127.0.0.1:9000. The DNS A record must point at this server, and
+# ports 80 and 443 must be open. With no domain, nothing is installed.
+#
+# Progress and errors: /var/log/cloud-init-output.log on the server.
+
+users:
+  - default
+  - name: relayer
+    gecos: XNS Relayer installer
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+
+write_files:
+  # A first-boot unattended-upgrades run can hold the apt lock while the
+  # installer starts; wait for it instead of failing.
+  - path: /etc/apt/apt.conf.d/99-lock-timeout
+    permissions: "0644"
+    content: |
+      DPkg::Lock::Timeout "600";
+
+  # The domain for Caddy. Leave the placeholder to skip Caddy.
+  - path: /etc/xns-relayer/domain
+    permissions: "0644"
+    content: |
+      __RELAYER_DOMAIN__
+
+  - path: /usr/local/sbin/xns-relayer-https
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Idempotent: starts (or recreates) a Caddy container that serves HTTPS for S3.
+      set -eu
+      domain=$(tr -d ' \n' < /etc/xns-relayer/domain)
+      case "$domain" in
+        "" | __*) echo "No domain set: Caddy not installed."; exit 0 ;;
+      esac
+      echo "$domain" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,}|xn--[a-z0-9-]+)$' \
+        || { echo "Invalid domain: $domain"; exit 1; }
+      mkdir -p /etc/caddy
+      # reverse_proxy passes the client's Host header on as received, and the
+      # Relayer's request signature check covers that header, so do not rewrite it.
+      printf '%s {\n\treverse_proxy 127.0.0.1:9000\n}\n' "$domain" > /etc/caddy/Caddyfile
+      docker rm -f xns-caddy >/dev/null 2>&1 || true
+      docker run -d --name xns-caddy --restart unless-stopped --network host \
+        -v /etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro \
+        -v xns_caddy_data:/data -v xns_caddy_config:/config caddy:2
+
+  # Downloads the install script to a file first, so a failed download fails
+  # this step instead of running an empty script, then runs it as "relayer".
+  - path: /usr/local/sbin/xns-relayer-install
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      f=$(mktemp /tmp/xns-relayer-install.XXXXXX)
+      trap 'rm -f "$f"' EXIT
+      curl -fsSL --retry 8 --retry-delay 5 --retry-all-errors \
+        -o "$f" https://releases.xns.tech/relayer/install.sh
+      head -n 1 "$f" | grep -q '^#!' \
+        || { echo "The install script download looks wrong."; exit 1; }
+      chmod 0755 "$f"
+      runuser -l relayer -c "sh $f"
+
+runcmd:
+  # -e: stop at the first failure, so cloud-init reports it.
+  - [sh, -ec, "/usr/local/sbin/xns-relayer-install; /usr/local/sbin/xns-relayer-https"]

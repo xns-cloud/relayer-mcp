@@ -16,3 +16,6 @@ node_modules/**/*.ts
 node_modules/**/.bin/
 Dockerfile
 .dockerignore
+Dockerfile.hosted
+src/hosted/
+hosted/
