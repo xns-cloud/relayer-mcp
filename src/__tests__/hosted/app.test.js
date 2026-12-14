@@ -218,6 +218,17 @@ describe('hosted app', () => {
         expect(logLines.map((line) => JSON.parse(line).outcome)).toEqual(['http_413']);
     });
 
+    test('a gzip-compressed body is refused before it is decompressed', async () => {
+        const gzipped = require('zlib').gzipSync(rpc('tools/list', {}));
+        const res = await fetch(`${baseUrl}/mcp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${await signer.sign()}` },
+            body: gzipped,
+        });
+        expect(res.status).toBe(415);
+        expect(logLines.map((line) => JSON.parse(line).outcome)).toEqual(['http_415']);
+    });
+
     test('a client that disconnects mid-request is logged as aborted', async () => {
         const url = new URL(baseUrl);
         const token = await signer.sign();

@@ -90,7 +90,8 @@ function createApp({ config, verifier, logWrite, fetchImpl, toolOptions = {} }) 
         return server;
     }
 
-    const parseJson = express.json({ limit: MAX_BODY });
+    // inflate: false refuses compressed bodies outright, so nothing is decompressed.
+    const parseJson = express.json({ limit: MAX_BODY, inflate: false });
     const requireAuth = requireBearerAuth({ verifier, resourceMetadataUrl: metadataUrl });
 
     function logEachRequest(req, res, next) {
