@@ -122,13 +122,23 @@ describe('hosted app', () => {
 
     test('get_account_status passes the caller\'s token, no redirect, and keeps only known fields', async () => {
         consoleAnswers = () => ({
-            body: { accounts: [{ id: 'a1', name: 'Main', plan: { id: 'six', usdPerTb: 6, secret: 'x' }, chargesThisMonthUsd: 1.5, suspended: false, freeTier: { consumedAt: null, enforcedAt: null }, apiKey: 'leak' }] },
+            body: { totalThisMonthUsd: 1.25, accounts: [{ id: 'a1', name: 'Main', plan: { id: 'six', usdPerTb: 6, secret: 'x' }, chargesThisMonthUsd: 1.5, suspended: false, freeTier: { consumedAt: null, enforcedAt: null }, apiKey: 'leak' }] },
         });
         const token = await signer.sign();
         const result = await callTool('get_account_status', {}, token);
         const report = JSON.parse(result.content[0].text);
+        expect(report.totalThisMonthUsd).toBe(1.25);
         expect(report.accounts).toEqual([{ id: 'a1', name: 'Main', plan: { id: 'six', usdPerTb: 6 }, chargesThisMonthUsd: 1.5, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
         expect(consoleCalls).toEqual([{ route: '/api/mcp/account-status', token, redirect: 'manual' }]);
+    });
+
+    test('get_account_status gives a null total when the service sends none or a non-number', async () => {
+        const token = await signer.sign();
+        for (const body of [{ accounts: [] }, { totalThisMonthUsd: null, accounts: [] }, { totalThisMonthUsd: '3', accounts: [] }]) {
+            consoleAnswers = () => ({ body });
+            const result = await callTool('get_account_status', {}, token);
+            expect(JSON.parse(result.content[0].text).totalThisMonthUsd).toBeNull();
+        }
     });
 
     test('list_my_relayers drops token-like fields', async () => {
