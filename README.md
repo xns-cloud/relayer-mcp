@@ -270,9 +270,11 @@ expiry, subject). Called without one, they get HTTP 401 with a `WWW-Authenticate
 the sign-in metadata, so a client can start sign-in at the first call that needs it. A request that
 carries a token is always checked, and a batch of messages always needs one.
 
-Requests without sign-in share one budget (a burst of 60, refilled at 20 a second). Past it they
-get HTTP 429 with `Retry-After`; signed-in requests are never counted. A limit per caller address
-belongs at the proxy in front, which is the only place that sees those addresses.
+The requests that pass without sign-in share one budget in each running server process (a burst of
+60, refilled at 20 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
+never counted, and neither are requests refused with 401. Two processes behind one address each
+keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
+place that sees those addresses.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
 `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`.

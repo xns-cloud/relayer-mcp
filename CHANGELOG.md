@@ -16,8 +16,9 @@
   now answer without sign-in, as do starting a session and listing the tools. The other three
   tools still need sign-in and answer HTTP 401 with `WWW-Authenticate` without it, so a client can
   start sign-in at the first call that needs it. A request with a token is still always checked.
-- Hosted connector: requests without sign-in share one budget (a burst of 60, refilled at 20 a
-  second) and get HTTP 429 with `Retry-After` past it. Signed-in requests are never counted.
+- Hosted connector: the requests that pass without sign-in share one budget in each server
+  process (a burst of 60, refilled at 20 a second) and get HTTP 429 with `Retry-After` past it.
+  Signed-in requests and requests refused with 401 are never counted.
 
 ## [0.18.1] — 2026-12-15
 
