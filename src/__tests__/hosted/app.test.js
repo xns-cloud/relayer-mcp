@@ -18,8 +18,10 @@ const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hos
 function getWithBody(url, body) {
     return new Promise((resolve, reject) => {
         const req = http.request(url, { method: 'GET', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
-            res.resume();
-            res.on('end', () => resolve(res.statusCode));
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => { text += chunk; });
+            res.on('end', () => resolve({ status: res.statusCode, text }));
         });
         req.on('error', reject);
         req.end(body);
@@ -124,7 +126,7 @@ describe('hosted app', () => {
         expect(consoleCalls).toEqual([]);
     });
 
-    test('with no token everything else is refused: other methods, unknown tools, batches, odd shapes, GET', async () => {
+    test('with no token everything else is refused: other methods, unknown tools, batches, odd shapes', async () => {
         const open = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
         const bodies = [
             rpc('resources/list', {}),
@@ -137,10 +139,36 @@ describe('hosted app', () => {
             JSON.stringify({ jsonrpc: '2.0', id: 1 }),
         ];
         for (const body of bodies) expect((await post(body)).status).toBe(401);
-        expect((await fetch(`${baseUrl}/mcp`)).status).toBe(401);
-        // An open message sent with GET is still refused for sign-in, not passed to the 405 route.
-        expect(await getWithBody(`${baseUrl}/mcp`, rpc('tools/list', {}))).toBe(401);
         expect(consoleCalls).toEqual([]);
+    });
+
+    // Clients open a GET stream right after starting a session. A 401 there would start sign-in
+    // at connect, so it gets the same 405 a signed-in client gets, and nothing is served.
+    test('with no token a GET or DELETE gets 405 with no sign-in challenge, whatever it carries', async () => {
+        for (const method of ['GET', 'DELETE']) {
+            const res = await fetch(`${baseUrl}/mcp`, { method, headers: { Accept: 'text/event-stream' } });
+            expect(res.status).toBe(405);
+            expect(res.headers.get('allow')).toBe('POST');
+            expect(res.headers.get('www-authenticate')).toBeNull();
+        }
+        for (const body of [rpc('tools/list', {}), rpc('tools/call', { name: 'get_account_status', arguments: {} })]) {
+            const answer = await getWithBody(`${baseUrl}/mcp`, body);
+            expect(answer.status).toBe(405);
+            expect(JSON.parse(answer.text)).toEqual({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
+        }
+        expect(consoleCalls).toEqual([]);
+    });
+
+    // Claude Code sends this before initialize. A 401 here made it mark the whole connector as
+    // needing sign-in and hide every tool, so it must reach the MCP server like initialize does.
+    test('with no token the server/discover probe is not answered with a sign-in challenge', async () => {
+        const probe = JSON.stringify({ jsonrpc: '2.0', id: 'server-discover-probe-1', method: 'server/discover', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } });
+        const res = await post(probe);
+        expect(res.status).not.toBe(401);
+        expect(res.headers.get('www-authenticate')).toBeNull();
+        expect((await res.json()).error.code).toBe(-32601);
+        // The same probe with a bad token is still refused.
+        expect((await post(probe, 'garbage')).status).toBe(401);
     });
 
     test('requests without sign-in share a budget; past it they get 429 and signed-in calls still pass', async () => {

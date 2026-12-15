@@ -26,7 +26,11 @@ const TOOL_MODULES = [
 // that return the same text to everyone. Everything else gets the 401 that starts sign-in.
 // DECISION: diagnose_relayer_endpoint stays behind sign-in because it makes this server contact
 // an address the caller names.
-const OPEN_METHODS = new Set(['initialize', 'notifications/initialized', 'ping', 'tools/list']);
+// server/discover is the first message some clients send, before initialize. A 401 there makes
+// the client treat the whole server as needing sign-in and hide every tool, the open ones too.
+// DECISION: this stays a list of named methods, so a method added later is refused until it is
+// listed here.
+const OPEN_METHODS = new Set(['server/discover', 'initialize', 'notifications/initialized', 'ping', 'tools/list']);
 const OPEN_TOOLS = new Set([registerSetUpXnsAccount.TOOL_NAME, 'estimate_storage_cost', 'get_relayer_setup_bundle']);
 
 // Requests without sign-in share one budget, so a flood of them cannot crowd out signed-in
@@ -157,14 +161,18 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     }
 
     // A request that carries a token is always checked, so a bad token is refused even on an
-    // open tool. Without a token only an open POST passes; the refusal is the HTTP 401 itself,
-    // sent before the MCP server sees the message, which is what starts sign-in in the client.
+    // open tool. Without a token only an open POST reaches the MCP server; the refusal is the
+    // HTTP 401 itself, sent before the MCP server sees the message, which is what starts sign-in
+    // in the client.
+    // DECISION: a request without a token that is not a POST goes on to the 405 below, which
+    // serves nothing. Clients open a GET stream right after starting a session, and a 401 there
+    // starts sign-in at connect instead of at the first tool that needs it.
     const takeAnonymous = createAnonymousBudget(anonymousBudget);
 
     function requireAuthUnlessOpen(req, res, next) {
-        if (req.headers.authorization || req.method !== 'POST' || !isOpenRequest(req.body)) {
-            return requireAuth(req, res, next);
-        }
+        if (req.headers.authorization) return requireAuth(req, res, next);
+        if (req.method !== 'POST') return next();
+        if (!isOpenRequest(req.body)) return requireAuth(req, res, next);
         if (takeAnonymous()) return next();
         res.set('Retry-After', '1');
         return res.status(429).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many requests without sign-in. Try again shortly.' }, id: null });

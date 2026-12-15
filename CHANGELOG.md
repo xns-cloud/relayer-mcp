@@ -16,6 +16,9 @@
   now answer without sign-in, as do starting a session and listing the tools. The other three
   tools still need sign-in and answer HTTP 401 with `WWW-Authenticate` without it, so a client can
   start sign-in at the first call that needs it. A request with a token is still always checked.
+- Hosted connector: without a token, the `server/discover` message some clients send before
+  `initialize` reaches the server, and a GET or DELETE on the MCP path gets 405 instead of 401.
+  A 401 on either made a client ask for sign-in at connect or hide every tool.
 - Hosted connector: the requests that pass without sign-in share one budget in each server
   process (a burst of 60, refilled at 20 a second) and get HTTP 429 with `Retry-After` past it.
   Signed-in requests and requests refused with 401 are never counted.
