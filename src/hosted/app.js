@@ -7,18 +7,56 @@ const { requireBearerAuth } = require('@modelcontextprotocol/sdk/server/auth/mid
 const { createRequestLogger, createDiagnosticLogger, methodLabel } = require('./logger');
 const { createConsoleClient } = require('./consoleClient');
 const { failureResult } = require('./tools/results');
+const registerSetUpXnsAccount = require('./tools/setUpXnsAccount');
 const pkg = require('../../package.json');
 
 const MAX_BODY = '256kb';
-const SERVER_INSTRUCTIONS = 'XNS is S3-compatible cloud object storage: $6 or $12 per TB a month (1 TB = 1024 GB). These tools read the signed-in user\'s account status and Relayers, estimate storage cost, produce Relayer setup text, and check a Relayer\'s public https address. They change nothing.';
+const SERVER_INSTRUCTIONS = 'XNS is S3-compatible cloud object storage: $6 or $12 per TB a month (1 TB = 1024 GB). These tools give the steps to set up an XNS account and Relayer, estimate storage cost, produce Relayer setup text, read the signed-in user\'s account status and Relayers, and check a Relayer\'s public https address. They change nothing. set_up_xns_account, estimate_storage_cost and get_relayer_setup_bundle answer without sign-in; the others need the user\'s XNS sign-in.';
 
 const TOOL_MODULES = [
+    registerSetUpXnsAccount,
     require('./tools/getAccountStatus'),
     require('./tools/estimateStorageCost'),
     require('./tools/listMyRelayers'),
     require('./tools/getRelayerSetupBundle'),
     require('./tools/diagnoseRelayerEndpoint'),
 ];
+
+// What a caller with no sign-in may do: start a session, list the tools, and call the tools
+// that return the same text to everyone. Everything else gets the 401 that starts sign-in.
+// DECISION: diagnose_relayer_endpoint stays behind sign-in because it makes this server contact
+// an address the caller names.
+const OPEN_METHODS = new Set(['initialize', 'notifications/initialized', 'ping', 'tools/list']);
+const OPEN_TOOLS = new Set([registerSetUpXnsAccount.TOOL_NAME, 'estimate_storage_cost', 'get_relayer_setup_bundle']);
+
+// Requests without sign-in share one budget, so a flood of them cannot crowd out signed-in
+// callers, who are never counted against it.
+// DECISION: one shared budget, not one per address. Behind a proxy every caller arrives from
+// the proxy's address, so a per-address limit belongs at the proxy.
+const ANONYMOUS_BURST = 60;
+const ANONYMOUS_PER_SECOND = 20;
+
+function createAnonymousBudget({ burst = ANONYMOUS_BURST, perSecond = ANONYMOUS_PER_SECOND, now = Date.now } = {}) {
+    let available = burst;
+    let last = now();
+    return function take() {
+        const current = now();
+        available = Math.min(burst, available + (Math.max(0, current - last) / 1000) * perSecond);
+        last = current;
+        if (available < 1) return false;
+        available -= 1;
+        return true;
+    };
+}
+
+/** True when a parsed request body is one message that needs no sign-in. A batch never is. */
+function isOpenRequest(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+    if (OPEN_METHODS.has(body.method)) return true;
+    if (body.method !== 'tools/call') return false;
+    const name = body.params && typeof body.params === 'object' ? body.params.name : undefined;
+    return typeof name === 'string' && OPEN_TOOLS.has(name);
+}
 
 function metadataPathFor(resourceUrl) {
     const { pathname } = new URL(resourceUrl);
@@ -57,8 +95,9 @@ function instrument(server, meta, logFailure) {
  * @param {(line:string) => void} [options.diagnosticWrite]  server-side failure details (stderr by default)
  * @param {typeof fetch} [options.fetchImpl]  injected fetch for the account service (tests)
  * @param {object} [options.toolOptions]      injected lookup/request/data dirs (tests)
+ * @param {{burst?:number, perSecond?:number, now?:Function}} [options.anonymousBudget]  the shared budget for requests without sign-in (tests)
  */
-function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, toolOptions = {} }) {
+function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, toolOptions = {}, anonymousBudget }) {
     // Read the data files now, once, and fail at start-up if one is missing.
     require('./tools/estimateStorageCost').loadData(toolOptions.dataDir);
     require('./tools/getRelayerSetupBundle').loadCloudInit(toolOptions.dataDir);
@@ -117,7 +156,21 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
         next();
     }
 
-    app.use(resourcePath, logEachRequest, parseJson, requireAuth);
+    // A request that carries a token is always checked, so a bad token is refused even on an
+    // open tool. Without a token only an open POST passes; the refusal is the HTTP 401 itself,
+    // sent before the MCP server sees the message, which is what starts sign-in in the client.
+    const takeAnonymous = createAnonymousBudget(anonymousBudget);
+
+    function requireAuthUnlessOpen(req, res, next) {
+        if (req.headers.authorization || req.method !== 'POST' || !isOpenRequest(req.body)) {
+            return requireAuth(req, res, next);
+        }
+        if (takeAnonymous()) return next();
+        res.set('Retry-After', '1');
+        return res.status(429).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many requests without sign-in. Try again shortly.' }, id: null });
+    }
+
+    app.use(resourcePath, logEachRequest, parseJson, requireAuthUnlessOpen);
 
     app.post(resourcePath, async (req, res) => {
         const server = buildServer(req.mcpMeta);

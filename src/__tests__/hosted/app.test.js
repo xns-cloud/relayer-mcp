@@ -9,7 +9,22 @@ const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./hel
 const pkg = require('../../../package.json');
 
 const CLOUD_INIT = path.join(__dirname, '..', '..', 'hosted', 'data', 'cloud-init.yaml');
-const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers'];
+const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers', 'set_up_xns_account'];
+const SIGN_IN_TOOLS = ['get_account_status', 'list_my_relayers', 'diagnose_relayer_endpoint'];
+const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
+const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
+
+// fetch cannot send a body with GET, so this goes through http.request.
+function getWithBody(url, body) {
+    return new Promise((resolve, reject) => {
+        const req = http.request(url, { method: 'GET', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+        });
+        req.on('error', reject);
+        req.end(body);
+    });
+}
 
 function rpc(method, params, id = 1) {
     return JSON.stringify({ jsonrpc: '2.0', id, method, params });
@@ -84,12 +99,114 @@ describe('hosted app', () => {
         }
     });
 
-    test('no token gets 401 with the resource_metadata pointer', async () => {
-        const res = await post(rpc('tools/list', {}));
-        expect(res.status).toBe(401);
-        const header = res.headers.get('www-authenticate');
-        expect(header).toMatch(/^Bearer error="invalid_token"/);
-        expect(header).toContain('resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp"');
+    test('a sign-in tool called with no token gets 401 with the resource_metadata pointer', async () => {
+        for (const name of SIGN_IN_TOOLS) {
+            const res = await post(rpc('tools/call', { name, arguments: {} }));
+            expect(res.status).toBe(401);
+            const header = res.headers.get('www-authenticate');
+            expect(header).toMatch(/^Bearer error="invalid_token"/);
+            expect(header).toContain('resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp"');
+        }
+        expect(consoleCalls).toEqual([]);
+    });
+
+    test('with no token: a session starts, the six tools are listed and the open tools answer', async () => {
+        expect((await post(rpc('initialize', INITIALIZE))).status).toBe(200);
+        expect((await post(rpc('ping', {}))).status).toBe(200);
+        const listed = await post(rpc('tools/list', {}));
+        expect(listed.status).toBe(200);
+        expect((await listed.json()).result.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
+        const calls = [['set_up_xns_account', {}], ['estimate_storage_cost', { terabytes: 5 }], ['get_relayer_setup_bundle', { target: 'local' }]];
+        for (const [name, args] of calls) {
+            const result = await callTool(name, args);
+            expect(result.isError).toBeFalsy();
+        }
+        expect(consoleCalls).toEqual([]);
+    });
+
+    test('with no token everything else is refused: other methods, unknown tools, batches, odd shapes, GET', async () => {
+        const open = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+        const bodies = [
+            rpc('resources/list', {}),
+            rpc('tools/call', { name: 'no_such_tool', arguments: {} }),
+            rpc('tools/call', { name: ['set_up_xns_account'], arguments: {} }),
+            rpc('tools/call', { arguments: {} }),
+            rpc('tools/call', null),
+            JSON.stringify([open]),
+            JSON.stringify([open, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_account_status', arguments: {} } }]),
+            JSON.stringify({ jsonrpc: '2.0', id: 1 }),
+        ];
+        for (const body of bodies) expect((await post(body)).status).toBe(401);
+        expect((await fetch(`${baseUrl}/mcp`)).status).toBe(401);
+        // An open message sent with GET is still refused for sign-in, not passed to the 405 route.
+        expect(await getWithBody(`${baseUrl}/mcp`, rpc('tools/list', {}))).toBe(401);
+        expect(consoleCalls).toEqual([]);
+    });
+
+    test('requests without sign-in share a budget; past it they get 429 and signed-in calls still pass', async () => {
+        let clock = 1000;
+        const config = testConfig();
+        const verifier = createTokenVerifier({
+            issuer: ISSUER, jwksUrl: config.jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID, fetchImpl: signer.fetchImpl,
+        });
+        const limited = createApp({ config, verifier, logWrite: () => {}, fetchImpl: fakeConsole, anonymousBudget: { burst: 2, perSecond: 1, now: () => clock } });
+        const listener = await new Promise((resolve) => { const l = limited.listen(0, '127.0.0.1', () => resolve(l)); });
+        const url = `http://127.0.0.1:${listener.address().port}/mcp`;
+        const send = (body, token) => fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body,
+        });
+        try {
+            expect((await send(rpc('tools/list', {}))).status).toBe(200);
+            expect((await send(rpc('tools/list', {}))).status).toBe(200);
+            const refused = await send(rpc('tools/list', {}));
+            expect(refused.status).toBe(429);
+            expect(refused.headers.get('retry-after')).toBe('1');
+            // A sign-in tool without a token still gets the 401, and a signed-in call is not counted.
+            expect((await send(rpc('tools/call', { name: 'get_account_status', arguments: {} }))).status).toBe(401);
+            expect((await send(rpc('tools/list', {}), await signer.sign())).status).toBe(200);
+            clock += 1000;
+            expect((await send(rpc('tools/list', {}))).status).toBe(200);
+            expect((await send(rpc('tools/list', {}))).status).toBe(429);
+        } finally {
+            await new Promise((resolve) => listener.close(resolve));
+        }
+    });
+
+    test('a bad token is refused even on an open tool', async () => {
+        const wrongClient = await signer.sign({ azp: 'another-client' });
+        for (const token of [wrongClient, 'garbage']) {
+            expect((await post(rpc('tools/call', { name: 'set_up_xns_account', arguments: {} }), token)).status).toBe(401);
+            expect((await post(rpc('initialize', INITIALIZE), token)).status).toBe(401);
+        }
+    });
+
+    test('set_up_xns_account returns the plans, the sign-up link for the chosen plan and the Relayer options', async () => {
+        const all = JSON.parse((await callTool('set_up_xns_account', {})).content[0].text);
+        expect(all.plans.map((plan) => plan.id)).toEqual(['six', 'twelve']);
+        expect(all.plans.map((plan) => plan.name)).toEqual([PRICING.six_dollar_plan.name, PRICING.twelve_dollar_plan.name]);
+        expect(all.plans.map((plan) => plan.price)).toEqual(['$6.00 per TB per month', '$12.00 per TB per month']);
+        expect(all.plans[0].terms).toEqual(PRICING.six_dollar_plan.terms);
+        expect(all.plans[0].fairUse).toBeUndefined();
+        expect(all.plans[1].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
+        expect(all.pricingVersion).toBe(PRICING.version);
+        expect(all.unit).toBe('1 TB = 1024 GB.');
+        expect(all.steps.map((step) => step.step)).toEqual([1, 2, 3, 4]);
+        expect(all.steps[0].link).toBe('https://xns.tech/demo');
+        expect(all.steps[1].link).toBeNull();
+        expect(all.steps[2].options.map((option) => option.id)).toEqual(['this_computer', 'existing_server', 'new_cloud_server']);
+        expect(all.steps[3].cli.firstCommands[0]).toMatch(/^xns auth login /);
+
+        const picked = JSON.parse((await callTool('set_up_xns_account', { plan: 'twelve', relayerLocation: 'new_cloud_server' })).content[0].text);
+        expect(picked.steps[1].link).toBe('https://console.xns.tech/?plan=twelve');
+        expect(picked.steps[1].text).toContain('starts on the $12 plan.');
+        expect(picked.steps[2].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
+        const six = JSON.parse((await callTool('set_up_xns_account', { plan: 'six' })).content[0].text);
+        expect(six.steps[1].link).toBe('https://console.xns.tech/');
+
+        const refused = await callTool('set_up_xns_account', { plan: 'free' });
+        expect(refused.isError).toBe(true);
     });
 
     test('a token from another client or without the audience gets 401', async () => {
@@ -98,8 +215,7 @@ describe('hosted app', () => {
         expect((await post(rpc('tools/list', {}), 'garbage')).status).toBe(401);
     });
 
-    test('initialize and tools/list sit behind auth and list the five tools with hints', async () => {
-        expect((await post(rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }))).status).toBe(401);
+    test('tools/list after sign-in lists the six tools with hints', async () => {
         const token = await signer.sign();
         const res = await post(rpc('tools/list', {}), token);
         const { tools } = (await res.json()).result;
@@ -187,21 +303,23 @@ describe('hosted app', () => {
         await callTool('estimate_storage_cost', { terabytes: 123.456 }, token);
         await callTool('get_relayer_setup_bundle', { target: 'local' }, token);
         await callTool('diagnose_relayer_endpoint', { url: 'https://10.0.0.1/secret-object-name?sig=abc' }, token);
-        await post(rpc('tools/list', {}));
-        expect(logLines).toHaveLength(5);
+        await post(rpc('tools/call', { name: 'get_account_status', arguments: {} }));
+        await callTool('set_up_xns_account', { plan: 'twelve' });
+        expect(logLines).toHaveLength(6);
         const all = logLines.join('\n');
         for (const forbidden of [token, 'sub-that-must-not-appear', '123.456', 'secret-object-name', 'sig=abc', '10.0.0.1', 'Bearer']) {
             expect(all).not.toContain(forbidden);
         }
         const entries = logLines.map((line) => JSON.parse(line));
-        expect(entries.map((entry) => entry.tool)).toEqual(['get_account_status', 'estimate_storage_cost', 'get_relayer_setup_bundle', 'diagnose_relayer_endpoint', 'tools/list']);
-        expect(entries.map((entry) => entry.outcome)).toEqual(['ok', 'ok', 'ok', 'tool_error', 'http_401']);
+        expect(entries.map((entry) => entry.tool)).toEqual(['get_account_status', 'estimate_storage_cost', 'get_relayer_setup_bundle', 'diagnose_relayer_endpoint', 'tools/call', 'set_up_xns_account']);
+        expect(entries.map((entry) => entry.outcome)).toEqual(['ok', 'ok', 'ok', 'tool_error', 'http_401', 'ok']);
         for (const entry of entries) {
             expect(Object.keys(entry).sort()).toEqual(['ms', 'outcome', 'sub', 'time', 'tool']);
             expect(typeof entry.ms).toBe('number');
         }
         expect(entries[0].sub).toMatch(/^[0-9a-f]{12}$/);
         expect(entries[4].sub).toBe('-');
+        expect(entries[5].sub).toBe('-');
     });
 
     test('an unreadable body gets a plain 400-class answer and is logged', async () => {
