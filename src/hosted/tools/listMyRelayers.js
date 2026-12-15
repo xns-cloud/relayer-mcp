@@ -38,7 +38,7 @@ module.exports = function registerListMyRelayers(server, { consoleClient }) {
         {
             title: 'List my Relayers',
             description: 'List the Relayers the signed-in user has claimed to their XNS account: label, state (active, suspended or revoked), when each was created, and when it was last used. Never returns keys or tokens.',
-            annotations: READ_ONLY_OPEN,
+            annotations: { ...READ_ONLY_OPEN, title: 'List my Relayers' },
         },
         async (extra) => {
             try {

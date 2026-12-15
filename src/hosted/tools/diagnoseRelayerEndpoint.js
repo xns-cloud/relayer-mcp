@@ -61,7 +61,7 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
             inputSchema: {
                 url: z.string().max(MAX_URL_LENGTH).describe('The Relayer\'s https address, for example https://relayer.example.com or https://relayer.example.com:9443.'),
             },
-            annotations: READ_ONLY_OPEN,
+            annotations: { ...READ_ONLY_OPEN, title: 'Diagnose Relayer endpoint' },
         },
         async ({ url }) => {
             try {

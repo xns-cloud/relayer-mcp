@@ -38,7 +38,7 @@ module.exports = function registerGetAccountStatus(server, { consoleClient }) {
         {
             title: 'Get account status',
             description: 'Show the signed-in user\'s XNS storage accounts: the plan on each ($6 or $12 per TB a month), charges so far this month in US dollars per account, a month total (totalThisMonthUsd) that is the figure the account page shows after credits and discounts, whether the account is suspended, and when the free tier was used up or enforced.',
-            annotations: READ_ONLY_OPEN,
+            annotations: { ...READ_ONLY_OPEN, title: 'Get account status' },
         },
         async (extra) => {
             try {

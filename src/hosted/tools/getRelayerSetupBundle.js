@@ -54,7 +54,7 @@ module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
             inputSchema: {
                 target: z.enum(['cloud', 'local']).describe('"cloud" for a new Ubuntu 24.04 cloud server, "local" for a machine with Docker.'),
             },
-            annotations: READ_ONLY_CLOSED,
+            annotations: { ...READ_ONLY_CLOSED, title: 'Get Relayer setup bundle' },
         },
         async ({ target }) => {
             if (target === 'cloud') {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1] — 2026-12-15
+
+### Fixed
+
+- Hosted connector: each of the five tools now carries its title inside `annotations.title` as well,
+  so Claude's directory form reads a human-readable name for every tool.
+
 ## [0.18.0] — 2026-12-14
 
 ### Added
