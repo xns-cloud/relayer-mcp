@@ -69,7 +69,7 @@ describe('estimate_storage_cost tool', () => {
 
     test('carries a title and all three hints', () => {
         expect(config.title).toBeTruthy();
-        expect(config.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+        expect(config.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: config.title });
     });
 
     test('rejects zero, negative and absurd sizes through its schema', () => {

@@ -132,7 +132,7 @@ module.exports = function registerEstimateStorageCost(server, options = {}) {
                 terabytes: z.number().positive().max(MAX_TB).describe('Data stored, in TB (1 TB = 1024 GB). Fractions are fine, for example 0.5.'),
                 downloads_terabytes_per_month: z.number().min(0).max(MAX_TB).optional().describe('Data downloaded each month, in TB. Defaults to the same as the amount stored.'),
             },
-            annotations: READ_ONLY_CLOSED,
+            annotations: { ...READ_ONLY_CLOSED, title: 'Estimate storage cost' },
         },
         async ({ terabytes, downloads_terabytes_per_month: downloads }) => {
             const downloadTb = downloads === undefined ? terabytes : downloads;
