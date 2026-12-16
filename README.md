@@ -257,10 +257,29 @@ The short version:
 
 ## Hosted connector (source only)
 
-`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves five read-only tools
+`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves six read-only tools
 over stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension.
-Every request carries an OAuth bearer token that is checked against the identity provider's public
-keys (issuer, audience, authorized party, expiry, subject). Build it with `Dockerfile.hosted`.
+Build it with `Dockerfile.hosted`.
+
+Three tools answer without sign-in, because they return the same text to everyone:
+`set_up_xns_account` (the steps from no account to a working S3 address), `estimate_storage_cost`
+and `get_relayer_setup_bundle`. Starting a session and listing the tools need no sign-in either.
+`get_account_status`, `list_my_relayers` and `diagnose_relayer_endpoint` need an OAuth bearer
+token, checked against the identity provider's public keys (issuer, audience, authorized party,
+expiry, subject). Called without one, they get HTTP 401 with a `WWW-Authenticate` header that names
+the sign-in metadata, so a client can start sign-in at the first call that needs it. A request that
+carries a token is always checked, and a batch of messages always needs one.
+
+Two things a client does while connecting are answered without a sign-in challenge, because a 401
+there makes the client ask for sign-in at connect or hide every tool: the `server/discover` message
+some clients send before `initialize`, and a GET or DELETE on the MCP path, which gets the same 405
+a signed-in client gets.
+
+The requests that pass without sign-in share one budget in each running server process (a burst of
+60, refilled at 20 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
+never counted, and neither are requests refused with 401. Two processes behind one address each
+keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
+place that sees those addresses.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
 `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`.
