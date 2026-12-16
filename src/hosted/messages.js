@@ -74,35 +74,31 @@ function parseMessages(text) {
 /**
  * The notices set_up_xns_account adds to its answer: an offer, a deadline, a link. They live in
  * a JSON file, so they change without a new build. The file is read at start, where a bad file
- * stops the server, and again whenever it changes on disk, where a bad file is logged once and
- * the last good list stays in use. A file that cannot be read is tried again on the next call,
- * so one caught halfway through a save is picked up when the save finishes.
+ * stops the server, and again on every call, where a bad file is logged once and the last good
+ * list stays in use. The file is small and its text is compared, so an edit is seen whatever its
+ * size or change time, and one caught halfway through a save is picked up when the save finishes.
  *
  * @param {{file?: string, now?: () => number, logFailure?: (event:string, err:Error) => void}} [options]
  * @returns {{current: (who: {newAccount: boolean}) => Array<{title:string, text:string, link?:string}>}}
  */
 function createMessageSource({ file = DEFAULT_FILE, now = Date.now, logFailure = () => {} } = {}) {
-    function fileState() {
-        const stat = fs.statSync(file);
-        return `${stat.mtimeMs}:${stat.size}`;
-    }
-
-    let loadedState = fileState();
-    let messages = parseMessages(fs.readFileSync(file, 'utf8'));
-    let failedState = null;
+    let loadedText = fs.readFileSync(file, 'utf8');
+    let messages = parseMessages(loadedText);
+    // The text last refused, null for a file that could not be read, undefined for no failure.
+    let failedText;
 
     function refresh() {
-        let state = 'unreadable';
+        let text = null;
         try {
-            state = fileState();
-            if (state !== loadedState) {
-                messages = parseMessages(fs.readFileSync(file, 'utf8'));
-                loadedState = state;
+            text = fs.readFileSync(file, 'utf8');
+            if (text !== loadedText) {
+                messages = parseMessages(text);
+                loadedText = text;
             }
-            failedState = null;
+            failedText = undefined;
         } catch (err) {
-            if (state !== failedState) logFailure('messages_reload_failed', err);
-            failedState = state;
+            if (text !== failedText) logFailure('messages_reload_failed', err);
+            failedText = text;
         }
     }
 

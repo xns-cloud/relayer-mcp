@@ -300,7 +300,7 @@ is `everyone` (the default) or `new_accounts`, which shows the message only in t
 created the account. `from` and `through` are real UTC days, both included, with `from` no later
 than `through`. At most five messages. A file that breaks these rules stops the server at start-up;
 a bad edit while it runs is logged once and the last good list stays in use until the file is
-fixed. In a container, mount the directory that holds the file, not the file alone: an editor that
+fixed. The file is read on each call and its text compared, so any edit is picked up. In a container, mount the directory that holds the file, not the file alone: an editor that
 saves by replacing the file leaves a single-file mount pointing at the old copy.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,

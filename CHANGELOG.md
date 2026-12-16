@@ -19,8 +19,8 @@
 - Hosted connector: `set_up_xns_account` returns a `messages` list of notices read from a JSON
   file, `src/hosted/data/messages.json` (empty) or the file `MCP_MESSAGES_FILE` names. Each has a
   title, a text, an optional https link, an audience (`everyone` or `new_accounts`) and optional
-  first and last days. The file is read again when it changes; a bad edit is logged once and the
-  last good list stays in use.
+  first and last days. The file is read on each call, so an edit is picked up without a restart; a bad edit is
+  logged once and the last good list stays in use.
 
 ## [0.19.0] — 2026-12-15
 

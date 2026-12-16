@@ -123,6 +123,17 @@ describe('messages file', () => {
         expect(titles()).toEqual(['Fixed']);
     });
 
+    test('an edit that keeps the file size and change time is still picked up', () => {
+        write([{ title: 'Old', text: 'a' }]);
+        const source = createMessageSource({ file });
+        const titles = () => source.current({ newAccount: false }).map((message) => message.title);
+        expect(titles()).toEqual(['Old']);
+
+        fs.writeFileSync(file, JSON.stringify({ messages: [{ title: 'New', text: 'a' }] }));
+        fs.utimesSync(file, stamp, stamp);
+        expect(titles()).toEqual(['New']);
+    });
+
     test('a file caught halfway through a save is read again and loads once it is whole', () => {
         const failures = [];
         write([{ title: 'Good', text: 'a' }]);
