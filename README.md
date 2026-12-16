@@ -257,18 +257,24 @@ The short version:
 
 ## Hosted connector (source only)
 
-`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves six read-only tools
-over stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension.
-Build it with `Dockerfile.hosted`.
+`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves six tools over
+stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension. Build it
+with `Dockerfile.hosted`.
 
-Three tools answer without sign-in, because they return the same text to everyone:
-`set_up_xns_account` (the steps from no account to a working S3 address), `estimate_storage_cost`
-and `get_relayer_setup_bundle`. Starting a session and listing the tools need no sign-in either.
-`get_account_status`, `list_my_relayers` and `diagnose_relayer_endpoint` need an OAuth bearer
-token, checked against the identity provider's public keys (issuer, audience, authorized party,
-expiry, subject). Called without one, they get HTTP 401 with a `WWW-Authenticate` header that names
-the sign-in metadata, so a client can start sign-in at the first call that needs it. A request that
-carries a token is always checked, and a batch of messages always needs one.
+`set_up_xns_account` is the one tool that writes. It asks the account service to create the
+signed-in user's storage account on the chosen plan when they have none, and returns the account
+with the steps from there to a working S3 address. An account that already exists is returned
+unchanged. A person new to XNS registers on the sign-in page the client opens. The other five tools
+are read-only.
+
+Two tools answer without sign-in, because they return the same text to everyone:
+`estimate_storage_cost` and `get_relayer_setup_bundle`. Starting a session and listing the tools
+need no sign-in either. `set_up_xns_account`, `get_account_status`, `list_my_relayers` and
+`diagnose_relayer_endpoint` need an OAuth bearer token, checked against the identity provider's
+public keys (issuer, audience, authorized party, expiry, subject). Called without one, they get
+HTTP 401 with a `WWW-Authenticate` header that names the sign-in metadata, so a client can start
+sign-in at the first call that needs it. A request that carries a token is always checked, and a
+batch of messages always needs one.
 
 Two things a client does while connecting are answered without a sign-in challenge, because a 401
 there makes the client ask for sign-in at connect or hide every tool: the `server/discover` message
@@ -281,8 +287,25 @@ never counted, and neither are requests refused with 401. Two processes behind o
 keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
 place that sees those addresses.
 
+`set_up_xns_account` adds a `messages` list to its answer: notices such as an offer or a deadline.
+They come from a JSON file, `src/hosted/data/messages.json` in the image (empty) or the file
+`MCP_MESSAGES_FILE` names, so they change without a new build:
+
+```json
+{ "messages": [ { "title": "…", "text": "…", "link": "https://…", "audience": "new_accounts", "from": "2026-01-01", "through": "2026-01-31" } ] }
+```
+
+`title` (up to 80 characters) and `text` (up to 500) are required. `link` must be https. `audience`
+is `everyone` (the default) or `new_accounts`, which shows the message only in the answer that
+created the account. `from` and `through` are real UTC days, both included, with `from` no later
+than `through`. At most five messages. A file that breaks these rules stops the server at start-up;
+a bad edit while it runs is logged once and the last good list stays in use until the file is
+fixed. The file is read on each call and its text compared, so any edit is picked up. In a container, mount the directory that holds the file, not the file alone: an editor that
+saves by replacing the file leaves a single-file mount pointing at the old copy.
+
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
-`KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`.
+`KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`,
+`MCP_MESSAGES_FILE` (unset).
 `GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price and
 template files.
 

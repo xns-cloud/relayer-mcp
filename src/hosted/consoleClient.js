@@ -44,15 +44,16 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch, logFailure = () => {}
         return error;
     }
 
-    async function getJson(path, bearerToken) {
+    async function requestJson(method, path, bearerToken, body) {
+        const headers = { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json' };
+        const init = { method, redirect: 'manual', headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
+        if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            init.body = JSON.stringify(body);
+        }
         let response;
         try {
-            response = await fetchImpl(`${baseUrl}${path}`, {
-                method: 'GET',
-                redirect: 'manual',
-                headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json' },
-                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-            });
+            response = await fetchImpl(`${baseUrl}${path}`, init);
         } catch (err) {
             throw fail('console_request_failed', 'The XNS account service did not answer. Try again in a moment.', 0, err);
         }
@@ -76,7 +77,11 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch, logFailure = () => {}
             throw fail('console_json_failed', 'The XNS account service answer was not readable.', 200, err);
         }
     }
-    return { getJson };
+    // A POST is sent once and never repeated here: a second try after a lost answer is the caller's choice.
+    return {
+        getJson: (path, bearerToken) => requestJson('GET', path, bearerToken),
+        postJson: (path, bearerToken, body) => requestJson('POST', path, bearerToken, body),
+    };
 }
 
 module.exports = { createConsoleClient, AccountServiceError };

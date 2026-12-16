@@ -38,7 +38,7 @@ function parsePort(raw) {
 /**
  * @param {NodeJS.ProcessEnv} env
  * @returns {{port:number, resourceUrl:string, issuer:string, jwksUrl:string, clientId:string,
- *            consoleBaseUrl:string, docsUrl:string}}
+ *            consoleBaseUrl:string, docsUrl:string, messagesFile:(string|undefined)}}
  */
 function loadConfig(env = process.env) {
     const resource = requireHttpsUrl('MCP_RESOURCE_URL', env.MCP_RESOURCE_URL || DEFAULT_RESOURCE_URL);
@@ -55,6 +55,8 @@ function loadConfig(env = process.env) {
         clientId: env.MCP_CLIENT_ID || DEFAULT_CLIENT_ID,
         consoleBaseUrl: consoleBase.origin,
         docsUrl: docs.href,
+        // A JSON file of notices for set_up_xns_account; unset uses the empty list in the image.
+        messagesFile: env.MCP_MESSAGES_FILE || undefined,
     };
 }
 

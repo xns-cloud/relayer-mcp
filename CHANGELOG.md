@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.20.0] — 2026-12-16
+
+### Changed
+
+- Hosted connector: `set_up_xns_account` now creates the account. It needs sign-in, and a person
+  new to XNS registers on the sign-in page the client opens. The call asks the account service
+  (`POST /api/mcp/account-setup`) to create the signed-in user's storage account on the chosen
+  plan when they have none, and returns the account, whether this call created it, the plans and
+  the steps to a working S3 address. An account that already exists is returned unchanged and
+  keeps its plan. The tool is no longer marked read-only; it is marked non-destructive and
+  idempotent. The answer no longer carries sign-up links.
+- Hosted connector: two tools answer without sign-in, `estimate_storage_cost` and
+  `get_relayer_setup_bundle`.
+
+### Added
+
+- Hosted connector: `set_up_xns_account` returns a `messages` list of notices read from a JSON
+  file, `src/hosted/data/messages.json` (empty) or the file `MCP_MESSAGES_FILE` names. Each has a
+  title, a text, an optional https link, an audience (`everyone` or `new_accounts`) and optional
+  first and last days. The file is read on each call, so an edit is picked up without a restart; a bad edit is
+  logged once and the last good list stays in use.
+
 ## [0.19.0] — 2026-12-15
 
 ### Added

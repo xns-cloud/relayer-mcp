@@ -6,15 +6,15 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { requireBearerAuth } = require('@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js');
 const { createRequestLogger, createDiagnosticLogger, methodLabel } = require('./logger');
 const { createConsoleClient } = require('./consoleClient');
+const { createMessageSource } = require('./messages');
 const { failureResult } = require('./tools/results');
-const registerSetUpXnsAccount = require('./tools/setUpXnsAccount');
 const pkg = require('../../package.json');
 
 const MAX_BODY = '256kb';
-const SERVER_INSTRUCTIONS = 'XNS is S3-compatible cloud object storage: $6 or $12 per TB a month (1 TB = 1024 GB). These tools give the steps to set up an XNS account and Relayer, estimate storage cost, produce Relayer setup text, read the signed-in user\'s account status and Relayers, and check a Relayer\'s public https address. They change nothing. set_up_xns_account, estimate_storage_cost and get_relayer_setup_bundle answer without sign-in; the others need the user\'s XNS sign-in.';
+const SERVER_INSTRUCTIONS = 'XNS is S3-compatible cloud object storage: $6 or $12 per TB a month (1 TB = 1024 GB). These tools create the signed-in user\'s XNS storage account and give the steps to a working Relayer, estimate storage cost, produce Relayer setup text, read the account\'s status and Relayers, and check a Relayer\'s public https address. set_up_xns_account creates the account when the user has none, on the plan they chose; for a person new to XNS it comes before the other account tools. Nothing else is changed by any tool. estimate_storage_cost and get_relayer_setup_bundle answer without sign-in; the others need the user\'s XNS sign-in, and a person new to XNS can register on the sign-in page.';
 
 const TOOL_MODULES = [
-    registerSetUpXnsAccount,
+    require('./tools/setUpXnsAccount'),
     require('./tools/getAccountStatus'),
     require('./tools/estimateStorageCost'),
     require('./tools/listMyRelayers'),
@@ -24,6 +24,8 @@ const TOOL_MODULES = [
 
 // What a caller with no sign-in may do: start a session, list the tools, and call the tools
 // that return the same text to everyone. Everything else gets the 401 that starts sign-in.
+// set_up_xns_account is behind sign-in on purpose: the sign-in page is where a new person
+// registers, and the account is made for the sign-in that comes back.
 // DECISION: diagnose_relayer_endpoint stays behind sign-in because it makes this server contact
 // an address the caller names.
 // server/discover is the first message some clients send, before initialize. A 401 there makes
@@ -31,7 +33,7 @@ const TOOL_MODULES = [
 // DECISION: this stays a list of named methods, so a method added later is refused until it is
 // listed here.
 const OPEN_METHODS = new Set(['server/discover', 'initialize', 'notifications/initialized', 'ping', 'tools/list']);
-const OPEN_TOOLS = new Set([registerSetUpXnsAccount.TOOL_NAME, 'estimate_storage_cost', 'get_relayer_setup_bundle']);
+const OPEN_TOOLS = new Set(['estimate_storage_cost', 'get_relayer_setup_bundle']);
 
 // Requests without sign-in share one budget, so a flood of them cannot crowd out signed-in
 // callers, who are never counted against it.
@@ -110,6 +112,8 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     const logRequest = createRequestLogger(logWrite);
     const logFailure = createDiagnosticLogger(diagnosticWrite);
     const consoleClient = createConsoleClient({ baseUrl: config.consoleBaseUrl, fetchImpl, logFailure });
+    // Read now, so a bad messages file stops the server at start-up.
+    const messages = createMessageSource({ file: config.messagesFile, logFailure });
     const metadataPath = metadataPathFor(config.resourceUrl);
     const metadataUrl = new URL(metadataPath, config.resourceUrl).href;
     const resourcePath = new URL(config.resourceUrl).pathname;
@@ -132,7 +136,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     function buildServer(meta) {
         const server = new McpServer({ name: pkg.mcpName, version: pkg.version }, { instructions: SERVER_INSTRUCTIONS });
         const registrar = instrument(server, meta, logFailure);
-        for (const register of TOOL_MODULES) register(registrar, { consoleClient, ...toolOptions });
+        for (const register of TOOL_MODULES) register(registrar, { consoleClient, messages, consoleUrl: config.consoleBaseUrl, ...toolOptions });
         return server;
     }
 
