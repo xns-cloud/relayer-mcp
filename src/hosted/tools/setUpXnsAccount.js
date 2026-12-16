@@ -1,12 +1,15 @@
 'use strict';
 
 const { z } = require('zod');
-const { jsonResult, READ_ONLY_CLOSED } = require('./results');
+const { AccountServiceError } = require('../consoleClient');
+const { jsonResult, failureResult, ACCOUNT_SETUP } = require('./results');
+const { shapeAccount, UNEXPECTED_ANSWER } = require('./accountShape');
 const { loadData } = require('./estimateStorageCost');
 
 const TOOL_NAME = 'set_up_xns_account';
 const TITLE = 'Set up XNS account';
 
+const ACCOUNT_SETUP_PATH = '/api/mcp/account-setup';
 const DEMO_URL = 'https://xns.tech/demo';
 const CLI_RELEASE_URL = 'https://releases.xns.tech/xns-cli/release';
 
@@ -36,8 +39,8 @@ const RELAYER_OPTIONS = [
 
 const CLI_PLATFORMS = ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64'];
 
-// Plan names, prices, terms and sign-up links come from the same copy of pricing.json the cost
-// tool reads, so the two tools cannot disagree.
+// Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
+// the two tools cannot disagree.
 function planFrom(id, entry) {
     const spec = entry.priceSpecification;
     const plan = {
@@ -46,7 +49,6 @@ function planFrom(id, entry) {
         price: `$${spec.price} per ${spec.unitText}`,
         terms: entry.terms,
         fits: entry.best_for,
-        signUpUrl: entry.sign_up_url,
     };
     if (entry.fair_use) plan.fairUse = entry.fair_use;
     return plan;
@@ -62,25 +64,44 @@ function relayerStep(location) {
         title: 'Run a Relayer',
         why: 'The Relayer is a gateway you run, and it is your S3 address. Your files go from it straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
         options,
-        how: 'get_relayer_setup_bundle returns the ready-to-paste setup for the setupTarget of the option you pick.',
+        how: 'get_relayer_setup_bundle returns the ready-to-paste setup: pass the setupTarget of the option you pick as its target.',
         after: 'Open the Relayer dashboard on port 8888 of that machine, sign in with your XNS account and claim the Relayer.',
     };
 }
 
-function buildSteps(plans, planId, location) {
-    const chosen = plans.find((entry) => entry.id === planId);
+const CREATED = 'A new XNS storage account was created for this sign-in.';
+const CREATED_UNREAD = `${CREATED} Its plan and charges could not be read yet; get_account_status shows them.`;
+const ALREADY_THERE = 'This sign-in already had an XNS storage account. Nothing was changed, and the account keeps its plan.';
+
+function isObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// The account service lists the caller's accounts. The one answer it gives with an empty list is
+// an account it just created and could not read back yet.
+function isSetupAnswer(data) {
+    if (!isObject(data) || !Array.isArray(data.accounts) || !data.accounts.every(isObject)) return false;
+    return data.accounts.length > 0 || data.created === true;
+}
+
+function accountReport(data, consoleUrl) {
+    const created = data.created === true;
+    let summary = ALREADY_THERE;
+    if (created) summary = data.accounts.length > 0 ? CREATED : CREATED_UNREAD;
+    return {
+        created,
+        summary,
+        accounts: data.accounts.map(shapeAccount),
+        manage: `Billing, payment details and plan changes are in the XNS console: ${consoleUrl}`,
+    };
+}
+
+function buildSteps(location) {
     return [
         {
             title: 'See how it works',
-            text: 'A walk-through of XNS in the browser. No account is needed.',
+            text: 'A walk-through of XNS in the browser.',
             link: DEMO_URL,
-        },
-        {
-            title: 'Create your account',
-            text: chosen
-                ? `Open the link, sign up and confirm the email XNS sends you. The account starts on the ${chosen.name}.`
-                : 'Pick a plan, open its signUpUrl, sign up and confirm the email XNS sends you.',
-            link: chosen ? chosen.signUpUrl : null,
         },
         relayerStep(location),
         {
@@ -103,32 +124,45 @@ function buildSteps(plans, planId, location) {
 }
 
 /**
- * Tool: set_up_xns_account. Answers without sign-in, for a person who has no account yet.
- * Returns text and links only; it creates, installs and contacts nothing.
+ * Tool: set_up_xns_account. Behind sign-in: a person with no XNS sign-in registers on the sign-in
+ * page the client opens, and the first call then creates their storage account on the chosen
+ * plan. The answer carries the account, the current notices and the steps to a working S3
+ * address. It installs nothing and never changes an account that already exists.
  */
 module.exports = function registerSetUpXnsAccount(server, options = {}) {
     const { pricing } = loadData(options.dataDir);
     const plans = plansFrom(pricing);
+    const { consoleClient, messages, consoleUrl } = options;
 
     server.registerTool(
         TOOL_NAME,
         {
             title: TITLE,
-            description: 'Get the steps to start using XNS storage from nothing: the link to create an XNS account on the chosen plan, the ways to run a Relayer (the gateway that is your S3 address) with what each needs, and how to connect the xns command-line tool and other S3 apps. Works without sign-in. Returns text and links only; it creates and installs nothing.',
+            description: 'Create the signed-in user\'s XNS storage account on the chosen plan if they do not have one yet, then return the account and the steps to start using it: the ways to run a Relayer (the gateway that is your S3 address) with what each needs, and how to connect the xns command-line tool and other S3 apps. A person new to XNS registers on the XNS sign-in page first. An account that already exists is returned unchanged. Installs nothing.',
             inputSchema: {
-                plan: z.enum(['six', 'twelve']).optional().describe('The plan the account starts on: "six" (the $6 plan) or "twelve" (the $12 plan, with unlimited downloads). Leave out to get both.'),
+                plan: z.enum(['six', 'twelve']).optional().describe('The plan a new account starts on: "six" (the $6 plan) or "twelve" (the $12 plan, with unlimited downloads). Leave out to use the plan picked at sign-up, or the $6 plan when none was picked. An existing account keeps its plan.'),
                 relayerLocation: z.enum(RELAYER_OPTIONS.map((option) => option.id)).optional().describe('Where the Relayer will run. Leave out to get every option.'),
             },
-            annotations: { ...READ_ONLY_CLOSED, title: TITLE },
+            annotations: { ...ACCOUNT_SETUP, title: TITLE },
         },
-        async ({ plan, relayerLocation }) => jsonResult({
-            plans,
-            unit: pricing.tb_basis,
-            pricingVersion: pricing.version,
-            steps: buildSteps(plans, plan, relayerLocation).map((step, index) => ({ step: index + 1, ...step })),
-            afterSignUp: 'Once the account exists, sign in to this connector: get_account_status shows its plan and charges, and list_my_relayers shows its Relayers.',
-        })
+        async ({ plan, relayerLocation }, extra) => {
+            try {
+                const data = await consoleClient.postJson(ACCOUNT_SETUP_PATH, extra.authInfo.token, plan ? { plan } : {});
+                if (!isSetupAnswer(data)) throw new AccountServiceError(UNEXPECTED_ANSWER, 200);
+                const account = accountReport(data, consoleUrl);
+                return jsonResult({
+                    account,
+                    messages: messages.current({ newAccount: account.created }),
+                    plans,
+                    unit: pricing.tb_basis,
+                    pricingVersion: pricing.version,
+                    steps: buildSteps(relayerLocation).map((step, index) => ({ step: index + 1, ...step })),
+                    later: 'get_account_status shows the plan and charges, and list_my_relayers shows the Relayers claimed by this account.',
+                });
+            } catch (err) {
+                if (err instanceof AccountServiceError) return failureResult(err.message);
+                throw err;
+            }
+        }
     );
 };
-
-module.exports.TOOL_NAME = TOOL_NAME;

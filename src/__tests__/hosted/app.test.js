@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { createApp } = require('../../hosted/app');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
@@ -10,7 +11,7 @@ const pkg = require('../../../package.json');
 
 const CLOUD_INIT = path.join(__dirname, '..', '..', 'hosted', 'data', 'cloud-init.yaml');
 const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers', 'set_up_xns_account'];
-const SIGN_IN_TOOLS = ['get_account_status', 'list_my_relayers', 'diagnose_relayer_endpoint'];
+const SIGN_IN_TOOLS = ['set_up_xns_account', 'get_account_status', 'list_my_relayers', 'diagnose_relayer_endpoint'];
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
 const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
 
@@ -38,6 +39,7 @@ describe('hosted app', () => {
     let baseUrl;
     let logLines;
     let consoleCalls;
+    let consoleRequests;
     let consoleAnswers;
 
     // The account service stand-in answers by path and by which bearer token called.
@@ -45,6 +47,7 @@ describe('hosted app', () => {
         const token = init.headers.Authorization.replace('Bearer ', '');
         const route = new URL(url).pathname;
         consoleCalls.push({ route, token, redirect: init.redirect });
+        consoleRequests.push({ method: init.method, contentType: init.headers['Content-Type'], body: init.body });
         const answer = consoleAnswers(route, token);
         return { status: answer.status ?? 200, text: async () => JSON.stringify(answer.body) };
     }
@@ -65,6 +68,7 @@ describe('hosted app', () => {
     beforeEach(() => {
         logLines = [];
         consoleCalls = [];
+        consoleRequests = [];
         consoleAnswers = () => ({ body: {} });
     });
 
@@ -118,7 +122,7 @@ describe('hosted app', () => {
         const listed = await post(rpc('tools/list', {}));
         expect(listed.status).toBe(200);
         expect((await listed.json()).result.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
-        const calls = [['set_up_xns_account', {}], ['estimate_storage_cost', { terabytes: 5 }], ['get_relayer_setup_bundle', { target: 'local' }]];
+        const calls = [['estimate_storage_cost', { terabytes: 5 }], ['get_relayer_setup_bundle', { target: 'local' }]];
         for (const [name, args] of calls) {
             const result = await callTool(name, args);
             expect(result.isError).toBeFalsy();
@@ -131,7 +135,7 @@ describe('hosted app', () => {
         const bodies = [
             rpc('resources/list', {}),
             rpc('tools/call', { name: 'no_such_tool', arguments: {} }),
-            rpc('tools/call', { name: ['set_up_xns_account'], arguments: {} }),
+            rpc('tools/call', { name: ['estimate_storage_cost'], arguments: { terabytes: 5 } }),
             rpc('tools/call', { arguments: {} }),
             rpc('tools/call', null),
             JSON.stringify([open]),
@@ -205,36 +209,147 @@ describe('hosted app', () => {
     test('a bad token is refused even on an open tool', async () => {
         const wrongClient = await signer.sign({ azp: 'another-client' });
         for (const token of [wrongClient, 'garbage']) {
-            expect((await post(rpc('tools/call', { name: 'set_up_xns_account', arguments: {} }), token)).status).toBe(401);
+            expect((await post(rpc('tools/call', { name: 'estimate_storage_cost', arguments: { terabytes: 5 } }), token)).status).toBe(401);
             expect((await post(rpc('initialize', INITIALIZE), token)).status).toBe(401);
         }
     });
 
-    test('set_up_xns_account returns the plans, the sign-up link for the chosen plan and the Relayer options', async () => {
-        const all = JSON.parse((await callTool('set_up_xns_account', {})).content[0].text);
-        expect(all.plans.map((plan) => plan.id)).toEqual(['six', 'twelve']);
-        expect(all.plans.map((plan) => plan.name)).toEqual([PRICING.six_dollar_plan.name, PRICING.twelve_dollar_plan.name]);
-        expect(all.plans.map((plan) => plan.price)).toEqual(['$6.00 per TB per month', '$12.00 per TB per month']);
-        expect(all.plans[0].terms).toEqual(PRICING.six_dollar_plan.terms);
-        expect(all.plans[0].fairUse).toBeUndefined();
-        expect(all.plans[1].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
-        expect(all.pricingVersion).toBe(PRICING.version);
-        expect(all.unit).toBe('1 TB = 1024 GB.');
-        expect(all.steps.map((step) => step.step)).toEqual([1, 2, 3, 4]);
-        expect(all.steps[0].link).toBe('https://xns.tech/demo');
-        expect(all.steps[1].link).toBeNull();
-        expect(all.steps[2].options.map((option) => option.id)).toEqual(['this_computer', 'existing_server', 'new_cloud_server']);
-        expect(all.steps[3].cli.firstCommands[0]).toMatch(/^xns auth login /);
+    const SETUP_ACCOUNT = { id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12, secret: 'x' }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null }, apiKey: 'k' };
 
-        const picked = JSON.parse((await callTool('set_up_xns_account', { plan: 'twelve', relayerLocation: 'new_cloud_server' })).content[0].text);
-        expect(picked.steps[1].link).toBe('https://console.xns.tech/?plan=twelve');
-        expect(picked.steps[1].text).toContain('starts on the $12 plan.');
-        expect(picked.steps[2].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
-        const six = JSON.parse((await callTool('set_up_xns_account', { plan: 'six' })).content[0].text);
-        expect(six.steps[1].link).toBe('https://console.xns.tech/');
+    test('set_up_xns_account creates the account on the chosen plan and returns it with the steps', async () => {
+        consoleAnswers = () => ({ body: { created: true, totalThisMonthUsd: null, accounts: [SETUP_ACCOUNT], internal: 'x' } });
+        const token = await signer.sign();
+        const result = await callTool('set_up_xns_account', { plan: 'twelve', relayerLocation: 'new_cloud_server' }, token);
+        expect(result.isError).toBeFalsy();
+        expect(consoleCalls).toEqual([{ route: '/api/mcp/account-setup', token, redirect: 'manual' }]);
+        expect(consoleRequests).toEqual([{ method: 'POST', contentType: 'application/json', body: JSON.stringify({ plan: 'twelve' }) }]);
 
-        const refused = await callTool('set_up_xns_account', { plan: 'free' });
+        const report = JSON.parse(result.content[0].text);
+        expect(Object.keys(report)).toEqual(['account', 'messages', 'plans', 'unit', 'pricingVersion', 'steps', 'later']);
+        expect(report.account.created).toBe(true);
+        expect(report.account.summary).toMatch(/^A new XNS storage account was created/);
+        expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
+        expect(report.account.manage).toContain('https://console.example.test');
+        expect(report.messages).toEqual([]);
+        expect(report.plans.map((plan) => plan.id)).toEqual(['six', 'twelve']);
+        expect(report.plans.map((plan) => plan.name)).toEqual([PRICING.six_dollar_plan.name, PRICING.twelve_dollar_plan.name]);
+        expect(report.plans.map((plan) => plan.price)).toEqual(['$6.00 per TB per month', '$12.00 per TB per month']);
+        expect(report.plans[0].terms).toEqual(PRICING.six_dollar_plan.terms);
+        expect(report.plans[0].fairUse).toBeUndefined();
+        expect(report.plans[1].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
+        expect(report.pricingVersion).toBe(PRICING.version);
+        expect(report.unit).toBe('1 TB = 1024 GB.');
+        expect(report.steps.map((step) => step.step)).toEqual([1, 2, 3]);
+        expect(report.steps[0].link).toBe('https://xns.tech/demo');
+        expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
+        expect(report.steps[2].cli.firstCommands[0]).toMatch(/^xns auth login /);
+    });
+
+    test('set_up_xns_account leaves an existing account as it is and says so', async () => {
+        consoleAnswers = () => ({ body: { created: false, accounts: [SETUP_ACCOUNT] } });
+        const result = await callTool('set_up_xns_account', {}, await signer.sign());
+        expect(consoleRequests).toEqual([{ method: 'POST', contentType: 'application/json', body: '{}' }]);
+        const report = JSON.parse(result.content[0].text);
+        expect(report.account.created).toBe(false);
+        expect(report.account.summary).toMatch(/already had an XNS storage account/);
+        expect(report.steps[1].options.map((option) => option.id)).toEqual(['this_computer', 'existing_server', 'new_cloud_server']);
+    });
+
+    test('set_up_xns_account reports created only for a true answer', async () => {
+        for (const created of [undefined, 'true', 1, null]) {
+            consoleAnswers = () => ({ body: { created, accounts: [SETUP_ACCOUNT] } });
+            const result = await callTool('set_up_xns_account', {}, await signer.sign());
+            expect(JSON.parse(result.content[0].text).account.created).toBe(false);
+        }
+    });
+
+    test('set_up_xns_account says so when the new account could not be read back yet', async () => {
+        consoleAnswers = () => ({ body: { created: true, accounts: [], totalThisMonthUsd: null } });
+        const result = await callTool('set_up_xns_account', { plan: 'six' }, await signer.sign());
+        expect(result.isError).toBeFalsy();
+        const report = JSON.parse(result.content[0].text);
+        expect(report.account.created).toBe(true);
+        expect(report.account.accounts).toEqual([]);
+        expect(report.account.summary).toMatch(/was created.*could not be read yet; get_account_status/);
+        expect(report.steps).toHaveLength(3);
+    });
+
+    test('set_up_xns_account refuses a plan it does not know before the account service is called', async () => {
+        const refused = await callTool('set_up_xns_account', { plan: 'free' }, await signer.sign());
         expect(refused.isError).toBe(true);
+        expect(consoleCalls).toEqual([]);
+    });
+
+    test('set_up_xns_account turns a failed or unreadable setup into a plain tool error', async () => {
+        const token = await signer.sign();
+        consoleAnswers = () => ({ status: 502, body: { error: 'Account setup unavailable' } });
+        const failed = await callTool('set_up_xns_account', {}, token);
+        expect(failed.isError).toBe(true);
+        expect(failed.content[0].text).toMatch(/status 502/);
+        const oddBodies = [
+            null, [], {}, { created: true }, { created: true, accounts: 'none' },
+            { created: true, accounts: [null] }, { created: true, accounts: [SETUP_ACCOUNT, 'x'] }, { created: true, accounts: [[]] },
+            { created: false, accounts: [] }, { accounts: [] },
+        ];
+        for (const body of oddBodies) {
+            consoleAnswers = () => ({ body });
+            const odd = await callTool('set_up_xns_account', {}, token);
+            expect(odd.isError).toBe(true);
+            expect(odd.content[0].text).toMatch(/unexpected form/);
+        }
+    });
+
+    test('set_up_xns_account adds the notices from the messages file, by audience, and picks up an edit', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xns-messages-'));
+        const file = path.join(dir, 'messages.json');
+        const write = (messages, mtime) => {
+            fs.writeFileSync(file, JSON.stringify({ messages }));
+            fs.utimesSync(file, mtime, mtime);
+        };
+        write([
+            { title: 'For everyone', text: 'Shown to every caller.', link: 'https://xns.tech/demo' },
+            { title: 'Welcome', text: 'Shown to a new account only.', audience: 'new_accounts' },
+        ], 1000);
+        const config = testConfig({ messagesFile: file });
+        const verifier = createTokenVerifier({
+            issuer: ISSUER, jwksUrl: config.jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID, fetchImpl: signer.fetchImpl,
+        });
+        const withMessages = createApp({ config, verifier, logWrite: () => {}, diagnosticWrite: () => {}, fetchImpl: fakeConsole });
+        const listener = await new Promise((resolve) => { const l = withMessages.listen(0, '127.0.0.1', () => resolve(l)); });
+        const token = await signer.sign();
+        const messagesFor = async (created) => {
+            consoleAnswers = () => ({ body: { created, accounts: [SETUP_ACCOUNT] } });
+            const res = await fetch(`http://127.0.0.1:${listener.address().port}/mcp`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+                body: rpc('tools/call', { name: 'set_up_xns_account', arguments: {} }),
+            });
+            return JSON.parse((await res.json()).result.content[0].text).messages;
+        };
+        try {
+            expect(await messagesFor(true)).toEqual([
+                { title: 'For everyone', text: 'Shown to every caller.', link: 'https://xns.tech/demo' },
+                { title: 'Welcome', text: 'Shown to a new account only.' },
+            ]);
+            expect((await messagesFor(false)).map((message) => message.title)).toEqual(['For everyone']);
+            write([{ title: 'Changed', text: 'Edited while the server runs.' }], 2000);
+            expect(await messagesFor(false)).toEqual([{ title: 'Changed', text: 'Edited while the server runs.' }]);
+        } finally {
+            await new Promise((resolve) => listener.close(resolve));
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('a messages file that cannot be used stops the server at start-up', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xns-messages-'));
+        const file = path.join(dir, 'messages.json');
+        fs.writeFileSync(file, JSON.stringify({ messages: [{ title: 'No text' }] }));
+        try {
+            expect(() => createApp({ config: testConfig({ messagesFile: file }), verifier: {}, logWrite: () => {} })).toThrow(/message 1: text/);
+            expect(() => createApp({ config: testConfig({ messagesFile: path.join(dir, 'missing.json') }), verifier: {}, logWrite: () => {} })).toThrow();
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     test('a token from another client or without the audience gets 401', async () => {
@@ -254,7 +369,8 @@ describe('hosted app', () => {
             expect(typeof tool.annotations.readOnlyHint).toBe('boolean');
             expect(typeof tool.annotations.destructiveHint).toBe('boolean');
             expect(typeof tool.annotations.openWorldHint).toBe('boolean');
-            expect(tool.annotations.readOnlyHint).toBe(true);
+            // Only the account setup tool writes, and it removes nothing.
+            expect(tool.annotations.readOnlyHint).toBe(tool.name !== 'set_up_xns_account');
             expect(tool.annotations.destructiveHint).toBe(false);
         }
     });
@@ -325,14 +441,14 @@ describe('hosted app', () => {
     });
 
     test('the log has one line per request and holds no token, sub, argument or URL', async () => {
-        consoleAnswers = () => ({ body: { accounts: [] } });
+        consoleAnswers = () => ({ body: { accounts: [SETUP_ACCOUNT] } });
         const token = await signer.sign({ sub: 'sub-that-must-not-appear' });
         await callTool('get_account_status', {}, token);
         await callTool('estimate_storage_cost', { terabytes: 123.456 }, token);
         await callTool('get_relayer_setup_bundle', { target: 'local' }, token);
         await callTool('diagnose_relayer_endpoint', { url: 'https://10.0.0.1/secret-object-name?sig=abc' }, token);
         await post(rpc('tools/call', { name: 'get_account_status', arguments: {} }));
-        await callTool('set_up_xns_account', { plan: 'twelve' });
+        await callTool('set_up_xns_account', { plan: 'twelve' }, token);
         expect(logLines).toHaveLength(6);
         const all = logLines.join('\n');
         for (const forbidden of [token, 'sub-that-must-not-appear', '123.456', 'secret-object-name', 'sig=abc', '10.0.0.1', 'Bearer']) {
@@ -347,7 +463,7 @@ describe('hosted app', () => {
         }
         expect(entries[0].sub).toMatch(/^[0-9a-f]{12}$/);
         expect(entries[4].sub).toBe('-');
-        expect(entries[5].sub).toBe('-');
+        expect(entries[5].sub).toBe(entries[0].sub);
     });
 
     test('an unreadable body gets a plain 400-class answer and is logged', async () => {
