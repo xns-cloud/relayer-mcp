@@ -7,9 +7,12 @@ const path = require('path');
 // The page Claude shows inside the chat for welcome_to_xns and set_up_xns_account. One
 // self-contained HTML file: no scripts, styles, fonts or images from anywhere else, so the
 // page needs no network access at all.
-const PAGE_URI = 'ui://xns/concierge.html';
 const PAGE_MIME = 'text/html;profile=mcp-app';
 const PAGE_FILE = path.join(__dirname, 'ui', 'concierge.html');
+const PAGE_HTML = fs.readFileSync(PAGE_FILE, 'utf8');
+// Hosts keep a copy of a page by its address, so the address carries a fingerprint of the page:
+// a changed page gets a new address and is fetched fresh.
+const PAGE_URI = `ui://xns/concierge-${crypto.createHash('sha256').update(PAGE_HTML).digest('hex').slice(0, 12)}.html`;
 
 // The tool metadata that tells the host which page shows the tool's result. The flat key is
 // the older spelling some hosts still read.
@@ -38,10 +41,8 @@ function buildInstructions({ offerSetup }) {
     return [ROLE, LEAD, offerSetup ? OFFER : NO_OFFER, RULES].join(' ');
 }
 
-let pageCache;
 function loadPage() {
-    if (pageCache === undefined) pageCache = fs.readFileSync(PAGE_FILE, 'utf8');
-    return pageCache;
+    return PAGE_HTML;
 }
 
 /** Registers the page as a resource the host reads when it shows a tool result. */

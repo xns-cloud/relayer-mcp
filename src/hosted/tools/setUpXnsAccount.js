@@ -52,6 +52,7 @@ function planFrom(id, entry) {
         fits: entry.best_for,
     };
     if (entry.fair_use) plan.fairUse = entry.fair_use;
+    if (entry.sign_up_url) plan.signUp = entry.sign_up_url;
     return plan;
 }
 

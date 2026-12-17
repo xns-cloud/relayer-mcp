@@ -8,8 +8,9 @@ const { loadConfig } = require('../../hosted/config');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
 
-const PAGE_URI = 'ui://xns/concierge.html';
 const PAGE_FILE = path.join(__dirname, '..', '..', 'hosted', 'ui', 'concierge.html');
+// The address carries the first 12 hex characters of the page's SHA-256, worked out here from the file.
+const PAGE_URI = `ui://xns/concierge-${require('crypto').createHash('sha256').update(fs.readFileSync(PAGE_FILE)).digest('hex').slice(0, 12)}.html`;
 const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
 const SETUP_ANSWER = { created: true, accounts: [{ id: 'a1', name: 'Primary Account', plan: { id: 'six', usdPerTb: 6 } }] };
@@ -80,6 +81,8 @@ describe('hosted concierge', () => {
             ['six', `$${PRICING.six_dollar_plan.priceSpecification.price} per TB per month`],
             ['twelve', `$${PRICING.twelve_dollar_plan.priceSpecification.price} per TB per month`],
         ]);
+        // Each plan carries its own sign-up page, for people who would rather do it on the website.
+        expect(welcome.plans.map((plan) => plan.signUp)).toEqual(['https://console.xns.tech/', 'https://console.xns.tech/?plan=twelve']);
         expect(welcome.demo).toBe('https://xns.tech/demo');
         expect(welcome.unit).toBe('1 TB = 1024 GB.');
         expect(welcome.messages).toEqual([]);
@@ -145,6 +148,19 @@ describe('hosted concierge', () => {
             await app.close();
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+
+    test('get_relayer_setup_bundle gives the page the same steps as its text, for both targets', async () => {
+        for (const target of ['local', 'cloud']) {
+            const result = await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target } });
+            expect(result.isError).toBeFalsy();
+            expect(result.structuredContent).toEqual(JSON.parse(result.content[0].text));
+            expect(result.structuredContent.target).toBe(target);
+        }
+        const local = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } })).structuredContent;
+        expect(local.steps).toContain('docker compose up -d');
+        const cloud = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } })).structuredContent;
+        expect(cloud.userData).toMatch(/^#cloud-config/);
     });
 
     test('the get_started prompt asks for the welcome page', async () => {

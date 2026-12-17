@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.22.0] — 2026-12-17
+
+### Changed
+
+- Each plan on the welcome page has two buttons: one sets up the account on that plan right in
+  the page (it calls `set_up_xns_account` and the page moves on to the setup view), the other
+  opens that plan's sign-up page on the XNS website.
+- Each Relayer option on the setup page has "Show me the steps", which shows the copy-and-paste
+  setup under the cards (from `get_relayer_setup_bundle`), and, when `MCP_OFFER_RELAYER_SETUP` is
+  on, "Have Claude set it up", which asks in the chat.
+- Plans in the welcome and setup answers carry `signUp`, the plan's sign-up page.
+- `get_relayer_setup_bundle` also returns its answer as structured content.
+- The page's address is `ui://xns/concierge-<hash>.html`, with a fingerprint of the page, so a
+  host that kept an older copy fetches the changed page.
+
+### Fixed
+
+- Buttons that put a line in the chat send it as a list of content blocks, which hosts require.
+- A button that fails shows its note right under itself, with the host's reason.
+
 ## [0.21.0] — 2026-12-16
 
 ### Added

@@ -57,15 +57,16 @@ module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
             annotations: { ...READ_ONLY_CLOSED, title: 'Get Relayer setup bundle' },
         },
         async ({ target }) => {
-            if (target === 'cloud') {
-                return jsonResult({
+            const bundle = target === 'cloud'
+                ? {
                     target,
                     format: 'cloud-init user-data (paste into the server\'s user-data field)',
                     userData: cloudInit,
                     nextSteps: NEXT_STEPS,
-                });
-            }
-            return jsonResult({ target, steps: localSteps(), nextSteps: NEXT_STEPS });
+                }
+                : { target, steps: localSteps(), nextSteps: NEXT_STEPS };
+            // The page shows the same steps when a person asks to do it themselves.
+            return { ...jsonResult(bundle), structuredContent: bundle };
         }
     );
 };
