@@ -52,9 +52,9 @@ describe('server introduction over stdio', () => {
 
         expect(instructions).toBe(INSTRUCTIONS);
         expect(instructions).toContain('cloud object storage');
-        expect(instructions).toContain('The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts.');
-        expect(instructions).toContain('The $12 plan: $12.00 per TB per month (1 TB = 1024 GB).');
-        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, explain both plans and ask which one they want, unless they have already said; do not choose for them. Pass their answer, plan: "six" or plan: "twelve", to both start_registration and start_claim, even when a skill\'s steps do not mention it. The $12 plan has no free tier: if the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
+        expect(instructions).toContain('XNS Hold: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts.');
+        expect(instructions).toContain('XNS Flow: $12.00 per TB per month (1 TB = 1024 GB).');
+        expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, explain both plans and ask which one they want, unless they have already said; do not choose for them. Pass their answer, plan: "six" or plan: "twelve", to both start_registration and start_claim, even when a skill\'s steps do not mention it. XNS Flow has no free tier: if the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');

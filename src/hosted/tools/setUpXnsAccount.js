@@ -57,7 +57,7 @@ function planFrom(id, entry) {
 }
 
 function plansFrom(pricing) {
-    return [planFrom('six', pricing.six_dollar_plan), planFrom('twelve', pricing.twelve_dollar_plan)];
+    return [planFrom('twelve', pricing.twelve_dollar_plan), planFrom('six', pricing.six_dollar_plan)];
 }
 
 function relayerStep(location) {
@@ -142,7 +142,7 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
             title: TITLE,
             description: 'Create the signed-in user\'s XNS storage account on the chosen plan if they do not have one yet, then return the account and the steps to start using it: the ways to run a Relayer (the gateway that is your S3 address) with what each needs, and how to connect the xns command-line tool and other S3 apps. A person new to XNS registers on the XNS sign-in page first. An account that already exists is returned unchanged. Installs nothing.',
             inputSchema: {
-                plan: z.enum(['six', 'twelve']).optional().describe('The plan a new account starts on: "six" (the $6 plan) or "twelve" (the $12 plan, with unlimited downloads). Leave out to use the plan picked at sign-up, or the $6 plan when none was picked. An existing account keeps its plan.'),
+                plan: z.enum(['six', 'twelve']).optional().describe('The plan a new account starts on: "six" (XNS Hold) or "twelve" (XNS Flow, with unlimited downloads). Leave out to use the plan picked at sign-up, or XNS Hold when none was picked. An existing account keeps its plan.'),
                 relayerLocation: z.enum(RELAYER_OPTIONS.map((option) => option.id)).optional().describe('Where the Relayer will run. Leave out to get every option.'),
             },
             annotations: { ...ACCOUNT_SETUP, title: TITLE },

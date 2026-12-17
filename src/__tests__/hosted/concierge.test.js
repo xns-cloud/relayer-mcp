@@ -78,17 +78,17 @@ describe('hosted concierge', () => {
         const welcome = result.structuredContent;
         expect(welcome.view).toBe('welcome');
         expect(welcome.plans.map((plan) => [plan.id, plan.price])).toEqual([
-            ['six', `$${PRICING.six_dollar_plan.priceSpecification.price} per TB per month`],
             ['twelve', `$${PRICING.twelve_dollar_plan.priceSpecification.price} per TB per month`],
+            ['six', `$${PRICING.six_dollar_plan.priceSpecification.price} per TB per month`],
         ]);
         // Each plan carries its own sign-up page, for people who would rather do it on the website.
-        expect(welcome.plans.map((plan) => plan.signUp)).toEqual(['https://console.xns.tech/', 'https://console.xns.tech/?plan=twelve']);
+        expect(welcome.plans.map((plan) => plan.signUp)).toEqual(['https://console.xns.tech/?plan=twelve', 'https://console.xns.tech/']);
         expect(welcome.demo).toBe('https://xns.tech/demo');
         expect(welcome.unit).toBe('1 TB = 1024 GB.');
         expect(welcome.messages).toEqual([]);
         // Hosts that show no page still get the same facts as text.
         const text = result.content[0].text;
-        expect(text).toContain('$6 plan, $6.00 per TB per month');
+        expect(text).toContain('XNS Hold, $6.00 per TB per month');
         expect(text).toContain('https://xns.tech/demo');
     });
 

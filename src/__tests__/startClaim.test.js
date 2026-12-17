@@ -107,7 +107,7 @@ describe('start_claim', () => {
     describe('with the plan input', () => {
         const CLAIM_URL = 'https://console.xns.tech/claim/abc';
         const CARD_NOTE = 'Adding a card to a free-tier account changes its plan, so tell the user that before they add one. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
-        const PLAN_NOTE = 'Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan. ' + CARD_NOTE;
+        const PLAN_NOTE = 'Tell the user: a new account starts on XNS Flow, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account\'s plan. ' + CARD_NOTE;
 
         const answering = (status, data) => registerWithHttp({
             post: jest.fn().mockResolvedValue({ status, data }),
@@ -124,11 +124,11 @@ describe('start_claim', () => {
             expect(parsed.plan_note).toBe(PLAN_NOTE);
         });
 
-        test('plan six returns the bare claim URL and names the $6 plan', async () => {
+        test('plan six returns the bare claim URL and names XNS Hold', async () => {
             const parsed = bodyOf(await claimAt(CLAIM_URL)({ plan: 'six' }));
 
             expect(parsed.claim_url).toBe(CLAIM_URL);
-            expect(parsed.plan_note).toContain('the $6 plan, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
+            expect(parsed.plan_note).toContain('XNS Hold, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
             expect(parsed.plan_note).toContain(CARD_NOTE);
         });
 
@@ -137,7 +137,7 @@ describe('start_claim', () => {
 
             expect(parsed.claim_url).toBe(CLAIM_URL);
             expect(parsed.plan_note).toContain('No plan was passed');
-            expect(parsed.plan_note).toContain('explain the $6 plan and the $12 plan and ask which one they want');
+            expect(parsed.plan_note).toContain('explain XNS Flow and XNS Hold and ask which one they want');
             expect(parsed.plan_note).toContain('An existing account keeps its plan: give the user the URL.');
             expect(parsed.plan_note).toContain(CARD_NOTE);
         });

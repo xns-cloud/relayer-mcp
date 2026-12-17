@@ -159,7 +159,7 @@ describe('start_registration', () => {
     });
 
     describe('the plan note', () => {
-        const PLAN_NOTE = 'Tell the user before they open the URL: the new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier.';
+        const PLAN_NOTE = 'Tell the user before they open the URL: the new account starts on XNS Flow, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier.';
 
         async function replyFor(args) {
             const result = await registerWithOptions()(args);
@@ -170,16 +170,16 @@ describe('start_registration', () => {
             expect((await replyFor({ plan: 'twelve' })).plan_note).toBe(PLAN_NOTE);
         });
 
-        test('plan six says the account starts on the $6 plan with its free tier', async () => {
+        test('plan six says the account starts on XNS Hold with its free tier', async () => {
             const { plan_note: note } = await replyFor({ plan: 'six' });
-            expect(note).toContain('the $6 plan, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
+            expect(note).toContain('XNS Hold, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier');
             expect(note).not.toContain('$12');
         });
 
         test('no plan tells the assistant to ask, naming both plans', async () => {
             const { plan_note: note } = await replyFor({});
             expect(note).toContain('No plan was passed');
-            expect(note).toContain('explain the $6 plan and the $12 plan and ask which one they want');
+            expect(note).toContain('explain XNS Flow and XNS Hold and ask which one they want');
         });
     });
 });

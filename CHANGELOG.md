@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.2] — 2026-12-17
+
+### Changed
+
+- The plans are called by their names: XNS Flow ($12.00 per TB per month, unlimited downloads)
+  and XNS Hold ($6.00 per TB per month, 100 GB free tier). The README, the bundle description,
+  the server instructions, the `start_registration` and `start_claim` notes and the hosted
+  tools say the names, list XNS Flow first, and state XNS Hold's download allowance (free up to
+  1x the data stored each month). The `plan` values stay `"six"` and `"twelve"`.
+- `src/hosted/data/pricing.json` refreshed from the site's copy, which carries the new names.
+
 ## [0.22.1] — 2026-12-17
 
 ### Fixed
