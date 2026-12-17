@@ -162,7 +162,7 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
                     later: 'get_account_status shows the plan and charges, and list_my_relayers shows the Relayers claimed by this account.',
                 };
                 // The page reads the same answer, plus whether to show the "set it up for me" buttons.
-                return { ...jsonResult(answer), structuredContent: { view: 'setup', offerSetup, ...answer } };
+                return { ...jsonResult(answer), structuredContent: { ...answer, view: 'setup', offerSetup } };
             } catch (err) {
                 if (err instanceof AccountServiceError) return failureResult(err.message);
                 throw err;

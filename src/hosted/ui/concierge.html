@@ -162,8 +162,10 @@
     });
   }
 
+  // Only the plans the page knows get a start button, so an unknown plan never sends the wrong one.
+  const PLAN_LABELS = { six: '$6', twelve: '$12' };
   function planShort(plan) {
-    return plan.id === 'twelve' ? '$12' : '$6';
+    return PLAN_LABELS[plan.id] || null;
   }
 
   function renderWelcome(data) {
@@ -174,7 +176,7 @@
         el('p', { class: 'muted', text: str(plan.fits) }),
         el('ul', null, list(plan.terms).map(function (t) { return el('li', { text: str(t) }); })),
         plan.fairUse ? el('p', { class: 'muted', text: str(plan.fairUse) }) : null,
-        chatButton('Start on the ' + planShort(plan) + ' plan', 'Set up my XNS account on the ' + planShort(plan) + ' plan.'),
+        planShort(plan) ? chatButton('Start on the ' + planShort(plan) + ' plan', 'Set up my XNS account on the ' + planShort(plan) + ' plan.') : null,
       ]);
     });
     return [
