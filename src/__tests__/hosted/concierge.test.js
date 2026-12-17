@@ -8,8 +8,9 @@ const { loadConfig } = require('../../hosted/config');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
 
-const PAGE_URI = 'ui://xns/concierge.html';
 const PAGE_FILE = path.join(__dirname, '..', '..', 'hosted', 'ui', 'concierge.html');
+// The address carries the first 12 hex characters of the page's SHA-256, worked out here from the file.
+const PAGE_URI = `ui://xns/concierge-${require('crypto').createHash('sha256').update(fs.readFileSync(PAGE_FILE)).digest('hex').slice(0, 12)}.html`;
 const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
 const SETUP_ANSWER = { created: true, accounts: [{ id: 'a1', name: 'Primary Account', plan: { id: 'six', usdPerTb: 6 } }] };

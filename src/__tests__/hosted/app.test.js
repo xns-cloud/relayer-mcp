@@ -120,9 +120,9 @@ describe('hosted app', () => {
         expect((await post(rpc('initialize', INITIALIZE))).status).toBe(200);
         expect((await post(rpc('ping', {}))).status).toBe(200);
         const openReads = [
-            ['resources/list', {}, (r) => expect(r.resources.map((x) => x.uri)).toEqual(['ui://xns/concierge.html'])],
+            ['resources/list', {}, (r) => expect(r.resources.map((x) => x.uri)).toEqual([expect.stringMatching(/^ui:\/\/xns\/concierge-[0-9a-f]{12}\.html$/)])],
             ['resources/templates/list', {}, (r) => expect(r.resourceTemplates).toEqual([])],
-            ['resources/read', { uri: 'ui://xns/concierge.html' }, (r) => expect(r.contents[0].mimeType).toBe('text/html;profile=mcp-app')],
+            ['resources/read', { uri: require('../../hosted/concierge').PAGE_URI }, (r) => expect(r.contents[0].mimeType).toBe('text/html;profile=mcp-app')],
             ['prompts/list', {}, (r) => expect(r.prompts.map((x) => x.name)).toEqual(['get_started'])],
             ['prompts/get', { name: 'get_started' }, (r) => expect(r.messages).toHaveLength(1)],
         ];

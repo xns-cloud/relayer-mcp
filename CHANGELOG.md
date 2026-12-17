@@ -12,6 +12,8 @@
   on, "Have Claude set it up", which asks in the chat.
 - Plans in the welcome and setup answers carry `signUp`, the plan's sign-up page.
 - `get_relayer_setup_bundle` also returns its answer as structured content.
+- The page's address is `ui://xns/concierge-<hash>.html`, with a fingerprint of the page, so a
+  host that kept an older copy fetches the changed page.
 
 ### Fixed
 

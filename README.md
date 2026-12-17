@@ -294,8 +294,8 @@ the Relayer up for them, running the commands only after they say yes, where it 
 all; set it to `off` and Claude gives the steps instead. The setting changes the instructions and
 the page's buttons, and needs a restart.
 
-`welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge.html`
-(`src/hosted/ui/concierge.html`), which hosts that support MCP Apps show inside the chat: the
+`welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge-<hash>.html`
+(`src/hosted/ui/concierge.html`; the address carries a fingerprint of the file so hosts fetch a changed page fresh), which hosts that support MCP Apps show inside the chat: the
 welcome view with the plans, and the setup view with the Relayer options and the first commands.
 Every step offers both ways: do it right in the page (set up the account on a plan, show a Relayer
 option's setup steps, both by calling this connector's own tools) or open it elsewhere (the plan's
