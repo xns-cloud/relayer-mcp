@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.21.1] — 2026-12-17
+
+### Fixed
+
+- The page's chat buttons now send their line as a list of content blocks, which hosts require;
+  before, the host refused the line and nothing reached the chat.
+- A button that cannot send its line or open its link shows the note right under itself instead
+  of at the bottom of the page.
+
 ## [0.21.0] — 2026-12-16
 
 ### Added

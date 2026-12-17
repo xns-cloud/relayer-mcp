@@ -74,7 +74,7 @@
 
   // Puts a line in the chat as if the person typed it, so Claude takes the next step.
   function say(text) {
-    return request('ui/message', { role: 'user', content: { type: 'text', text: text } });
+    return request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] });
   }
 
   function openLink(url) {
@@ -90,22 +90,24 @@
       button.disabled = true;
       say(line).then(function () { button.textContent = 'Sent to the chat'; }, function () {
         button.disabled = false;
-        showNote('That could not be sent. Type it in the chat instead: ' + line);
+        showNote(button, 'That could not be sent. Type it in the chat instead: ' + line);
       });
     } });
     return button;
   }
 
   function linkButton(label, url) {
-    return el('button', { class: 'quiet', text: label, onclick: function () {
-      openLink(url).catch(function () { showNote('That link could not be opened: ' + url); });
+    const button = el('button', { class: 'quiet', text: label, onclick: function () {
+      openLink(url).catch(function () { showNote(button, 'That link could not be opened: ' + url); });
     } });
+    return button;
   }
 
-  function showNote(text) {
-    const note = document.getElementById('note');
-    if (!note) return;
-    note.textContent = text;
+  // Shows the note right under the button that failed, where the person is looking.
+  function showNote(button, text) {
+    const old = button.parentNode && button.parentNode.querySelector('.note');
+    if (old) old.remove();
+    button.insertAdjacentElement('afterend', el('p', { class: 'muted note', text: text }));
     reportSize();
   }
 
@@ -267,7 +269,7 @@
     else if (data.view === 'setup') parts = renderSetup(data);
     else parts = renderWelcome(data);
     const app = document.getElementById('app');
-    app.replaceChildren.apply(app, parts.filter(Boolean).concat([el('p', { id: 'note', class: 'muted' })]));
+    app.replaceChildren.apply(app, parts.filter(Boolean));
     reportSize();
   }
 
