@@ -32,7 +32,7 @@
     "note": "5 TB of your data is 5 x $6.00 = $30.00/month. Downloads of up to 5 TB that month are free. The protection overhead that keeps your data durable is included in the rate, not billed on top."
   },
   "egress": {
-    "note": "Two plans; you pick one when you sign up. $6 plan: Downloads are free up to 1x the data you store each month. $12 plan: Downloads are unlimited and free.",
+    "note": "Two plans; you pick one when you sign up. XNS Hold: Downloads are free up to 1x the data you store each month. XNS Flow: Downloads are unlimited and free.",
     "six_dollar_plan": "Downloads are free up to 1x the data you store each month.",
     "twelve_dollar_plan": "Downloads are unlimited and free."
   },
@@ -76,8 +76,7 @@
   "price_per_tb": "6.00",
   "price_per_tb_twelve": "12.00",
   "six_dollar_plan": {
-    "name": "$6 plan",
-    "alternateName": "XNS6",
+    "name": "XNS Hold",
     "priceSpecification": {
       "@type": "UnitPriceSpecification",
       "price": "6.00",
@@ -97,7 +96,7 @@
     "sign_up_url": "https://console.xns.tech/"
   },
   "twelve_dollar_plan": {
-    "name": "$12 plan",
+    "name": "XNS Flow",
     "priceSpecification": {
       "@type": "UnitPriceSpecification",
       "price": "12.00",
@@ -112,7 +111,7 @@
     "worked_example": {
       "customer_data_tb": "5",
       "monthly_cost_usd": "60.00",
-      "note": "On the $12 plan, 5 TB of your data is 5 x $12.00 = $60.00/month. Downloads are unlimited and there are no request fees."
+      "note": "On XNS Flow, 5 TB of your data is 5 x $12.00 = $60.00/month. Downloads are unlimited and there are no request fees."
     },
     "terms": [
       "Unlimited downloads",
@@ -120,7 +119,6 @@
       "30-day minimum retention, no early-delete fee"
     ],
     "fair_use": "Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.",
-    "alternateName": "XNS12",
     "best_for": "AI agents and any data you read often",
     "sign_up_url": "https://console.xns.tech/?plan=twelve"
   }

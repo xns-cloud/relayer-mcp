@@ -19,11 +19,11 @@ const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
 const readJson = (file) => JSON.parse(read(file));
 
 const ONE_LINE = 'S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.';
-const PRICE_LINE = 'The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee.';
-const SIX_LINE = 'The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. 30-day minimum retention, no early-delete fee.';
-const CHOICE = 'Choose the $6 plan for backups, archives and trying XNS out. Choose the $12 plan for data you read often, such as AI agents and RAG.';
+const PRICE_LINE = 'XNS Flow: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee.';
+const SIX_LINE = 'XNS Hold: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. Downloads are free up to 1x the data you store each month. 30-day minimum retention, no early-delete fee.';
+const CHOICE = 'Choose XNS Flow for data you read often, such as AI agents and RAG. Choose XNS Hold for backups, archives and trying XNS out.';
 const FAIR_USE = "Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.";
-const OPENING = `XNS is S3-compatible cloud object storage with two plans. ${SIX_LINE} ${PRICE_LINE} ${FAIR_USE} ${CHOICE} You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.`;
+const OPENING = `XNS is S3-compatible cloud object storage with two plans. ${PRICE_LINE} ${FAIR_USE} ${SIX_LINE} ${CHOICE} You reach it through the Relayer, a small gateway that runs on your own machine, so the S3 endpoint and keys stay on hardware you control.`;
 const DESCRIPTION_LIMIT = 100; // the MCP registry refuses a longer one
 const PLUGIN_ADD = '/plugin marketplace add xns-cloud/xns-storage-plugin';
 const PLUGIN_INSTALL = '/plugin install xns-storage@xns-cloud';
@@ -52,14 +52,14 @@ function repoFiles() {
 }
 
 describe('product words', () => {
-    test('the top changelog entry is the version package.json carries, 0.22.1', () => {
+    test('the top changelog entry is the version package.json carries, 0.22.2', () => {
         const pkg = readJson('package.json');
         const top = read('CHANGELOG.md').split('\n').find((l) => l.startsWith('## ['));
         const match = /^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$/.exec(top);
 
         expect(match).not.toBeNull();
         expect(match[1]).toBe(pkg.version);
-        expect(pkg.version).toBe('0.22.1');
+        expect(pkg.version).toBe('0.22.2');
     });
 
     test('the server instructions end on the plugin being optional and pin no package version', () => {

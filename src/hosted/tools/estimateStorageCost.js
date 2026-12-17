@@ -108,7 +108,7 @@ function estimate(data, terabytes, downloadTerabytes) {
         competitorsValidThrough: data.competitors.valid_through,
         notes: [
             ...(downloadTerabytes > terabytes
-                ? ['The requested downloads are above the $6 plan\'s free allowance (1x the data stored), and the published terms give no price beyond it, so the $6 figure is storage only. The $12 plan includes unlimited downloads.']
+                ? ['The requested downloads are above XNS Hold\'s free allowance (1x the data stored), and the published terms give no price beyond it, so the XNS Hold figure is storage only. XNS Flow includes unlimited downloads.']
                 : []),
             'XNS plans include protection overhead and charge no request fees; 30-day minimum retention applies.',
             'Competitor figures are list prices from each vendor\'s own page on the date shown, with request fees and minimums not modeled. Check sourceUrl before relying on them.',

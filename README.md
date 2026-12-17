@@ -24,10 +24,10 @@ npx @xns-cloud/relayer-mcp@latest
 
 **Pricing:** XNS has two plans, and the assistant asks which one you want.
 
-- The $6 plan: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. 30-day minimum retention, no early-delete fee.
-- The $12 plan: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee. Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.
+- XNS Flow: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee. Downloads are unlimited for ordinary use. If one account's traffic ever puts service to other customers at risk, we'll contact you and may limit it.
+- XNS Hold: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. Downloads are free up to 1x the data you store each month. 30-day minimum retention, no early-delete fee.
 
-Choose the $6 plan for backups, archives and trying XNS out. Choose the $12 plan for data you read often, such as AI agents and RAG. See [xns.tech/pricing](https://xns.tech/pricing) for pricing and [xns.tech/ai-agent-storage](https://xns.tech/ai-agent-storage) for the $12 plan.
+Choose XNS Flow for data you read often, such as AI agents and RAG. Choose XNS Hold for backups, archives and trying XNS out. See [xns.tech/pricing](https://xns.tech/pricing) for pricing and [xns.tech/ai-agent-storage](https://xns.tech/ai-agent-storage) for XNS Flow.
 
 ## Requirements
 
@@ -126,7 +126,7 @@ No separate install step required — npx fetches the package on demand.
 | # | Tool | Purpose |
 |---|------|---------|
 | 1 | `check_prerequisites` | Verify Docker (local or remote), the compose plugin, Docker socket access (when it is denied, whether the `docker` group membership is missing or not yet live), ports (8888, 9000, 9443), an existing installation, free disk (10 GB on the Docker root and the install directory), the root mount's propagation for the Docker daemon (a private `/`, the WSL2 default, leaves the containers stuck in "Created"), and network connectivity. Each failure names the command that fixes it; ports held by a running `xns-relayer` pass. |
-| 2 | `start_registration` | Get the browser sign-up URL for creating an XNS account — the agent never handles credentials. Optional plan, the one the user picked: "six" starts the new account on the $6 plan with its 100 GB free tier, "twelve" on the $12 plan. |
+| 2 | `start_registration` | Get the browser sign-up URL for creating an XNS account — the agent never handles credentials. Optional plan, the one the user picked: "six" starts the new account on XNS Hold with its 100 GB free tier, "twelve" on XNS Flow. |
 | 3 | `check_email_verified` | Poll email verification status (15s interval, 30-min timeout). |
 | 4 | `install_relayer` | Fetch the canonical release channel bundle — relayer + Prometheus/Grafana monitoring stack (`https://releases.xns.tech/relayer/release/docker-compose.yml?src=mcp` and its `.env`, anonymous pull, no `docker login`; `?src=mcp` is an anonymous source tag used to count downloads by source, with no identifier, and the `.env` and a `compose_url` override carry no tag) — add the ports to that `.env`, and start the containers. If the release files cannot be downloaded or used it stops, says why and what to do, and installs nothing. A failure names its cause (port in use, image pull refused, Docker stopped, out of disk, Docker socket permission) and the fix. **Fresh installs only** — see [Fresh installs vs. existing deployments](#fresh-installs-vs-existing-deployments). The user authors nothing; `compose_url` is an optional override for custom installs. |
 | 5 | `check_relayer_health` | Poll UI, S3, HostIO, and the monitoring sidecars (10s interval, 300s timeout). A missing monitoring stack reports as degraded without blocking the flow. Before the owner claims the Relayer and signs in, the S3 gateway is not started yet, so the tool returns `awaiting_claim: true` when the UI answers, the Docker CLI reaches the checked host, and the `xns-relayer` container holds no Muse token yet. When the token cannot be read (no such container, Docker unreachable), S3 down stays unhealthy. Targets the Docker host automatically. |

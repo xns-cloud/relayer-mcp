@@ -246,12 +246,12 @@ describe('hosted app', () => {
         expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
         expect(report.account.manage).toContain('https://console.example.test');
         expect(report.messages).toEqual([]);
-        expect(report.plans.map((plan) => plan.id)).toEqual(['six', 'twelve']);
-        expect(report.plans.map((plan) => plan.name)).toEqual([PRICING.six_dollar_plan.name, PRICING.twelve_dollar_plan.name]);
-        expect(report.plans.map((plan) => plan.price)).toEqual(['$6.00 per TB per month', '$12.00 per TB per month']);
-        expect(report.plans[0].terms).toEqual(PRICING.six_dollar_plan.terms);
-        expect(report.plans[0].fairUse).toBeUndefined();
-        expect(report.plans[1].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
+        expect(report.plans.map((plan) => plan.id)).toEqual(['twelve', 'six']);
+        expect(report.plans.map((plan) => plan.name)).toEqual(['XNS Flow', 'XNS Hold']);
+        expect(report.plans.map((plan) => plan.price)).toEqual(['$12.00 per TB per month', '$6.00 per TB per month']);
+        expect(report.plans[1].terms).toEqual(PRICING.six_dollar_plan.terms);
+        expect(report.plans[1].fairUse).toBeUndefined();
+        expect(report.plans[0].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
         expect(report.pricingVersion).toBe(PRICING.version);
         expect(report.unit).toBe('1 TB = 1024 GB.');
         expect(report.steps.map((step) => step.step)).toEqual([1, 2, 3]);

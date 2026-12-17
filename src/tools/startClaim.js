@@ -9,12 +9,12 @@ const SIX_PLAN = 'six';
 // Every successful reply carries this: an account on either plan can be asked for a card on the claim page.
 const CARD_NOTE = 'Adding a card to a free-tier account changes its plan, so tell the user that before they add one. If the claim page shows "Payment method required", the user clicks "Add a payment method", adds a card, returns to the claim page and finishes there. check_claim_status polls for 10 minutes by default; pass a timeout_ms that ends just before expires_at. If expires_at passes first, call start_claim again for a new link.';
 const PLAN_NOTES = {
-    [SIX_PLAN]: `Tell the user: a new account starts on the $6 plan, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier, unless the sign-up link named the $12 plan. This does not change an existing account's plan. ${CARD_NOTE}`,
-    [TWELVE_PLAN]: `Tell the user: a new account starts on the $12 plan, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account's plan. ${CARD_NOTE}`,
+    [SIX_PLAN]: `Tell the user: a new account starts on XNS Hold, $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier, unless the sign-up link named XNS Flow. This does not change an existing account's plan. ${CARD_NOTE}`,
+    [TWELVE_PLAN]: `Tell the user: a new account starts on XNS Flow, $12.00 per TB per month (1 TB = 1024 GB), which has no free tier. This does not change an existing account's plan. ${CARD_NOTE}`,
 };
-const NO_PLAN_NOTE = `No plan was passed. An existing account keeps its plan: give the user the URL. A new account starts on the $6 plan with its 100 GB free tier, unless the sign-up link named the $12 plan: if the user is opening one and has not picked a plan, explain the $6 plan and the $12 plan and ask which one they want before giving them the URL. For the $12 plan, call start_claim again with plan: "twelve". ${CARD_NOTE}`;
+const NO_PLAN_NOTE = `No plan was passed. An existing account keeps its plan: give the user the URL. A new account starts on XNS Hold with its 100 GB free tier, unless the sign-up link named XNS Flow: if the user is opening one and has not picked a plan, explain XNS Flow and XNS Hold and ask which one they want before giving them the URL. For XNS Flow, call start_claim again with plan: "twelve". ${CARD_NOTE}`;
 
-// The claim page reads the plan choice from its own URL, and starts a new account on the $6 plan
+// The claim page reads the plan choice from its own URL, and starts a new account on XNS Hold
 // when the URL names none. A missing or unreadable URL throws, whichever plan was picked.
 function withPlan(claimUrl, plan) {
     const url = new URL(claimUrl);
@@ -43,7 +43,7 @@ module.exports = function registerStartClaim(server, options = {}) {
             title: 'Start claim',
             description: 'Start a claim session to link this Relayer installation to an XNS account. Returns a claim URL that the user must open in a browser to complete the claim. The claim has an expiration time. After calling this, use check_claim_status to monitor claim progress.',
             inputSchema: {
-                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked for a new account, the same value as at sign-up; ask, do not choose for them. "six": the $6 plan, with a 100 GB free tier. "twelve": the $12 plan, with unlimited downloads, no request fees and no free tier. It does not change an existing account\'s plan.'),
+                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked for a new account, the same value as at sign-up; ask, do not choose for them. "six": XNS Hold, with a 100 GB free tier. "twelve": XNS Flow, with unlimited downloads, no request fees and no free tier. It does not change an existing account\'s plan.'),
             },
             annotations: {
                 readOnlyHint: false,

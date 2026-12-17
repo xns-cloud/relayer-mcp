@@ -12,7 +12,7 @@ describe('estimate_storage_cost price math', () => {
         [1, 6, 12],
         [5, 30, 60],
         [0.5, 3, 6],
-    ])('%s TB costs %s on the $6 plan and %s on the $12 plan', (terabytes, six, twelve) => {
+    ])('%s TB costs %s on XNS Hold and %s on XNS Flow', (terabytes, six, twelve) => {
         const result = estimate(data, terabytes, terabytes);
         expect(result.plans.six.monthlyUsd).toBe(six);
         expect(result.plans.twelve.monthlyUsd).toBe(twelve);
@@ -47,14 +47,14 @@ describe('estimate_storage_cost price math', () => {
         expect(heavy.plans.six.coversRequestedDownloads).toBe(false);
         expect(heavy.plans.six.downloadsOverAllowanceTb).toBe(3);
         expect(heavy.plans.twelve.coversRequestedDownloads).toBeUndefined();
-        expect(heavy.notes[0]).toMatch(/above the \$6 plan/);
+        expect(heavy.notes[0]).toMatch(/above XNS Hold/);
         const light = estimate(data, 2, 2);
         expect(light.plans.six.coversRequestedDownloads).toBe(true);
         expect(light.plans.six.downloadsOverAllowanceTb).toBeUndefined();
-        expect(light.notes.some((note) => /above the \$6 plan/.test(note))).toBe(false);
+        expect(light.notes.some((note) => /above XNS Hold/.test(note))).toBe(false);
     });
 
-    test('the $6 plan allows downloads up to the data stored', () => {
+    test('XNS Hold allows downloads up to the data stored', () => {
         expect(estimate(data, 5, 5).plans.six.downloadAllowanceTb).toBe(5);
         expect(estimate(data, 5, 5).plans.twelve.downloadAllowanceTb).toBeNull();
     });
