@@ -59,6 +59,8 @@
   // ---- Talking to the host (MCP Apps: JSON-RPC over postMessage) ----
   let nextId = 1;
   const pending = new Map();
+  // What the host said it supports at the handshake; null until it answers.
+  let hostCapabilities = null;
 
   function request(method, params) {
     return new Promise(function (resolve, reject) {
@@ -88,9 +90,9 @@
   function chatButton(label, line, className) {
     const button = el('button', { text: label, class: className || '', onclick: function () {
       button.disabled = true;
-      say(line).then(function () { button.textContent = 'Sent to the chat'; }, function () {
+      say(line).then(function () { button.textContent = 'Sent to the chat'; }, function (err) {
         button.disabled = false;
-        showNote(button, 'That could not be sent. Type it in the chat instead: ' + line);
+        showNote(button, 'That could not be sent. Type it in the chat instead: ' + line + ' ' + refusal(err, 'message'));
       });
     } });
     return button;
@@ -98,9 +100,17 @@
 
   function linkButton(label, url) {
     const button = el('button', { class: 'quiet', text: label, onclick: function () {
-      openLink(url).catch(function () { showNote(button, 'That link could not be opened: ' + url); });
+      openLink(url).catch(function (err) { showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks')); });
     } });
     return button;
+  }
+
+  // The host's own reason, so a refusal can be traced: its error and whether it offered the feature.
+  function refusal(err, capability) {
+    const reason = err && (err.message || err.code) ? String(err.message || err.code) : 'no reason given';
+    let offered = 'unknown';
+    if (hostCapabilities) offered = hostCapabilities[capability] ? 'yes' : 'no';
+    return '(Host said: ' + reason + '; offers ' + capability + ': ' + offered + '.)';
   }
 
   // Shows the note right under the button that failed, where the person is looking.
@@ -284,6 +294,7 @@
     appInfo: { name: 'XNS', version: '1' },
     appCapabilities: {},
   }).then(function (result) {
+    hostCapabilities = (result && result.hostCapabilities) || {};
     applyTheme(result && result.hostContext);
     notify('ui/notifications/initialized', {});
     reportSize();
