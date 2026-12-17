@@ -33,7 +33,7 @@ function fakeRequest(answers) {
             };
             onResponse(res);
             res.emit('data', Buffer.from(answer.body || ''));
-            res.emit('end');
+            res.emit(answer.cutOff ? 'error' : 'end', answer.cutOff ? new Error('aborted') : undefined);
         };
         return req;
     };
@@ -175,6 +175,25 @@ describe('diagnose_relayer_endpoint: a public Relayer', () => {
         expect(report.sts).toEqual({ status: null, answers: null, errorCode: null, note: `The token service check could not be completed: ${sentence}` });
         expect(calls).toHaveLength(2);
         expect(logged).toEqual([`diagnose_relayer_endpoint sts probe failed: code=${failWith}`]);
+    });
+
+    test('answers cut off before their error code are reported as incomplete, not as no', async () => {
+        const note = 'The answer was cut off before its error code arrived, so this check is incomplete.';
+        const { request } = fakeRequest([{ status: 403, body: '<Error><Co', cutOff: true }, { status: 400, body: '<ErrorResponse><Err', cutOff: true }]);
+        const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        const result = await captureTool({ lookup, request })({ url: 'https://relayer.example.com/' });
+        expect(result.isError).toBeUndefined();
+        const report = JSON.parse(result.content[0].text);
+        expect(report.reachable).toBe(true);
+        expect(report.s3Gateway).toEqual({ status: 403, answersAsS3: null, errorCode: null, note });
+        expect(report.sts).toEqual({ status: 400, answers: null, errorCode: null, note });
+    });
+
+    test('an answer cut off after its error code keeps the verdict', async () => {
+        const { request } = fakeRequest([{ status: 403, body: s3Error.slice(0, -10), cutOff: true }, { status: 400, body: stsError }]);
+        const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        const result = await captureTool({ lookup, request })({ url: 'https://relayer.example.com/' });
+        expect(JSON.parse(result.content[0].text).s3Gateway).toEqual({ status: 403, answersAsS3: true, errorCode: 'AccessDenied' });
     });
 
     test('a failure of the first probe reports the endpoint as unreachable', async () => {

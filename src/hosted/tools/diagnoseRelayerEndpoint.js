@@ -18,9 +18,17 @@ function looksLikeXmlError(result) {
     return /xml/i.test(result.contentType) || /^\s*<\?xml|^\s*<(Error|ErrorResponse)\b/.test(result.body);
 }
 
+const CUT_OFF_NOTE = 'The answer was cut off before its error code arrived, so this check is incomplete.';
+
+// A body cut off before any error code says nothing either way: the verdict is unknown, not no.
+function cutOffBeforeCode(result, code) {
+    return result.truncated === true && code === null;
+}
+
 // An unsigned ListBuckets against an S3 gateway comes back as S3 error XML with status 403.
 function s3Verdict(result) {
     const code = looksLikeXmlError(result) ? xmlErrorCode(result.body) : null;
+    if (cutOffBeforeCode(result, code)) return { status: result.status, answersAsS3: null, errorCode: null, note: CUT_OFF_NOTE };
     return { status: result.status, answersAsS3: result.status === 403 && code !== null, errorCode: code };
 }
 
@@ -28,6 +36,7 @@ function s3Verdict(result) {
 // endpoint without STS does not produce for this action. This is a heuristic, not a login.
 function stsVerdict(result) {
     const code = looksLikeXmlError(result) ? xmlErrorCode(result.body) : null;
+    if (cutOffBeforeCode(result, code)) return { status: result.status, answers: null, errorCode: null, note: CUT_OFF_NOTE };
     const clientError = result.status >= 400 && result.status < 500;
     const notSupported = ['NotImplemented', 'MethodNotAllowed', 'AccessDenied', 'SignatureDoesNotMatch'].includes(code);
     return { status: result.status, answers: clientError && code !== null && !notSupported, errorCode: code };
