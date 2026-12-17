@@ -9,6 +9,8 @@
   addresses are still refused as errors. A reachable endpoint now says `reachable: true`.
 - `get_account_status` passes on each plan's `kind` (`six`, `twelve`, `free` for the free 100 GB
   trial, or `other`), so the free trial is no longer shown by its internal plan code.
+- A server that sends its headers and then stops or cuts off the body counts as an answer: the
+  check keeps what arrived, marked truncated, instead of failing.
 
 ## [0.22.0] — 2026-12-17
 

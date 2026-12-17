@@ -35,6 +35,9 @@ function pinnedRequest(options) {
     const maxBytes = options.maxBytes ?? MAX_BODY_BYTES;
 
     return new Promise((resolve, reject) => {
+        // Set once headers arrive: after that a body that fails or stalls still yields what was
+        // received (truncated), because the server did answer.
+        let keepPartial = null;
         const req = request({
             host: options.hostname,
             port: options.port,
@@ -86,15 +89,15 @@ function pinnedRequest(options) {
                 }
                 chunks.push(chunk);
             });
+            keepPartial = () => {
+                truncated = true;
+                finish();
+            };
             res.on('end', finish);
-            res.on('error', () => {
-                if (settled) return;
-                settled = true;
-                reject(requestError('The response was cut off.', 'ECONNRESET'));
-            });
+            res.on('error', keepPartial);
         });
         req.on('timeout', () => req.destroy(requestError('The request timed out.', 'ETIMEDOUT')));
-        req.on('error', (err) => reject(requestError(err.message || 'The request failed.', err.code || (err.name === 'AbortError' ? 'ETIMEDOUT' : undefined))));
+        req.on('error', (err) => (keepPartial ? keepPartial() : reject(requestError(err.message || 'The request failed.', err.code || (err.name === 'AbortError' ? 'ETIMEDOUT' : undefined)))));
         req.end();
     });
 }
