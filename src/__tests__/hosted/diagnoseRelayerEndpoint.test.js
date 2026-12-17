@@ -103,12 +103,12 @@ describe('diagnose_relayer_endpoint: addresses that must be refused', () => {
         const { request, calls } = fakeRequest([]);
         const lookup = () => new Promise(() => {});
         const result = await captureTool({ lookup, request, dnsTimeoutMs: 30 })({ url: 'https://slow.example.com/' });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toMatch(/in time/);
+        expect(result.isError).toBeUndefined();
+        expect(JSON.parse(result.content[0].text)).toEqual({ host: 'slow.example.com', port: 443, reachable: false, problem: 'The host name did not resolve in time.' });
         expect(calls).toHaveLength(0);
     });
 
-    test('a connection failure gives the model a fixed sentence and puts the raw error on stderr only', async () => {
+    test('a connection failure is reported as unreachable with a fixed sentence, and the raw error goes to stderr only', async () => {
         const logged = [];
         const request = () => {
             const req = new EventEmitter();
@@ -118,8 +118,8 @@ describe('diagnose_relayer_endpoint: addresses that must be refused', () => {
         };
         const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
         const result = await captureTool({ lookup, request, logError: (line) => logged.push(line) })({ url: 'https://relayer.example.com/' });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toBe('The endpoint could not be checked: the connection was refused.');
+        expect(result.isError).toBeUndefined();
+        expect(JSON.parse(result.content[0].text)).toEqual({ host: 'relayer.example.com', port: 443, reachable: false, problem: 'The endpoint could not be reached: the connection was refused.' });
         expect(result.content[0].text).not.toContain('93.184.216.34');
         expect(logged.join('')).toContain('ECONNREFUSED');
         expect(logged.join('')).not.toContain('relayer.example.com');
@@ -127,11 +127,12 @@ describe('diagnose_relayer_endpoint: addresses that must be refused', () => {
         expect(logged).toEqual(['diagnose_relayer_endpoint failed: code=ECONNREFUSED']);
     });
 
-    test('a name that does not resolve is refused without a request', async () => {
+    test('a name that does not resolve is reported as unreachable without a request', async () => {
         const { request, calls } = fakeRequest([]);
         const lookup = async () => { throw new Error('ENOTFOUND'); };
         const result = await captureTool({ lookup, request })({ url: 'https://nothing.example.com/' });
-        expect(result.isError).toBe(true);
+        expect(result.isError).toBeUndefined();
+        expect(JSON.parse(result.content[0].text)).toEqual({ host: 'nothing.example.com', port: 443, reachable: false, problem: 'The host name does not resolve.' });
         expect(calls).toHaveLength(0);
     });
 });
@@ -176,12 +177,12 @@ describe('diagnose_relayer_endpoint: a public Relayer', () => {
         expect(logged).toEqual([`diagnose_relayer_endpoint sts probe failed: code=${failWith}`]);
     });
 
-    test('a failure of the first probe still fails the whole check', async () => {
+    test('a failure of the first probe reports the endpoint as unreachable', async () => {
         const { request } = fakeRequest([{ failWith: 'ECONNREFUSED' }]);
         const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
         const result = await captureTool({ lookup, request, logError: () => {} })({ url: 'https://relayer.example.com/' });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toBe('The endpoint could not be checked: the connection was refused.');
+        expect(result.isError).toBeUndefined();
+        expect(JSON.parse(result.content[0].text)).toEqual({ host: 'relayer.example.com', port: 443, reachable: false, problem: 'The endpoint could not be reached: the connection was refused.' });
     });
 
     test('a redirect is reported and not followed', async () => {

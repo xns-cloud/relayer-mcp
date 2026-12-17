@@ -2,7 +2,7 @@
 
 const { z } = require('zod');
 const { jsonResult, failureResult, READ_ONLY_OPEN } = require('./results');
-const { parsePublicHttpsUrl, resolvePublicAddress, EndpointRefused } = require('../ssrfGuard');
+const { parsePublicHttpsUrl, resolvePublicAddress, EndpointRefused, EndpointUnresolved } = require('../ssrfGuard');
 const { pinnedRequest } = require('../pinnedRequest');
 
 const MAX_URL_LENGTH = 512;
@@ -43,6 +43,10 @@ function describeFailure(err) {
     return 'the connection failed.';
 }
 
+function unreachable(target, problem) {
+    return jsonResult({ host: target.hostname, port: target.port, reachable: false, problem });
+}
+
 /**
  * Tool: diagnose_relayer_endpoint. Public https only. The host name is resolved first, every
  * address must be public, and the connection goes to that resolved address.
@@ -57,15 +61,16 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
         'diagnose_relayer_endpoint',
         {
             title: 'Diagnose Relayer endpoint',
-            description: 'Check a Relayer\'s public https address: whether the name resolves, the TLS certificate (issuer, expiry), whether an S3 gateway answers an unsigned request, and whether its token service answers. Only public https addresses are contacted; private, loopback and link-local addresses are refused. Sends no credentials and follows no redirects.',
+            description: 'Check a Relayer\'s public https address: whether it is reachable (reachable false, with the problem, when the name does not resolve or nothing answers), whether the name resolves, the TLS certificate (issuer, expiry), whether an S3 gateway answers an unsigned request, and whether its token service answers. Only public https addresses are contacted; private, loopback and link-local addresses are refused. Sends no credentials and follows no redirects.',
             inputSchema: {
                 url: z.string().max(MAX_URL_LENGTH).describe('The Relayer\'s https address, for example https://relayer.example.com or https://relayer.example.com:9443.'),
             },
             annotations: { ...READ_ONLY_OPEN, title: 'Diagnose Relayer endpoint' },
         },
         async ({ url }) => {
+            let target;
             try {
-                const target = parsePublicHttpsUrl(url);
+                target = parsePublicHttpsUrl(url);
                 const resolved = await resolvePublicAddress(target, { lookup, timeoutMs: dnsTimeoutMs });
                 const base = { hostname: target.hostname, port: target.port, address: resolved.address, family: resolved.family, request };
                 const root = await pinnedRequest({ ...base, method: 'GET', path: '/' });
@@ -81,6 +86,7 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                 return jsonResult({
                     host: target.hostname,
                     port: target.port,
+                    reachable: true,
                     dns: { addresses: resolved.all },
                     tls: root.tls,
                     redirect: root.status >= 300 && root.status < 400 ? 'The endpoint redirected; the redirect was not followed.' : null,
@@ -88,11 +94,15 @@ module.exports = function registerDiagnoseRelayerEndpoint(server, options = {}) 
                     sts,
                 });
             } catch (err) {
+                // An address that does not resolve or answer is the diagnosis, not a failed check; only
+                // a request this tool refuses to make (bad URL, non-public address) is an error.
+                if (err instanceof EndpointUnresolved) return unreachable(target, err.message);
                 if (err instanceof EndpointRefused) return failureResult(err.message);
                 // Only the error code goes to stderr: never the URL, an address or a port. The caller
                 // gets one of a few fixed sentences.
                 logError(`diagnose_relayer_endpoint failed: code=${err.code || 'none'}`);
-                return failureResult(`The endpoint could not be checked: ${describeFailure(err)}`);
+                if (!target) return failureResult('The endpoint could not be checked.');
+                return unreachable(target, `The endpoint could not be reached: ${describeFailure(err)}`);
             }
         }
     );

@@ -2,8 +2,14 @@
 
 const UNEXPECTED_ANSWER = 'The XNS account service answered in an unexpected form. Try again later.';
 
+const PLAN_KINDS = ['six', 'twelve', 'free', 'other'];
+
 function textOrNull(value) {
     return typeof value === 'string' ? value : null;
+}
+
+function planKindOrNull(value) {
+    return PLAN_KINDS.includes(value) ? value : null;
 }
 
 function numberOrNull(value) {
@@ -17,7 +23,7 @@ function shapeAccount(account) {
     return {
         id: account == null || account.id == null ? null : String(account.id),
         name: textOrNull(account && account.name),
-        plan: { id: textOrNull(plan.id), usdPerTb: numberOrNull(plan.usdPerTb) },
+        plan: { id: textOrNull(plan.id), kind: planKindOrNull(plan.kind), usdPerTb: numberOrNull(plan.usdPerTb) },
         chargesThisMonthUsd: numberOrNull(account && account.chargesThisMonthUsd),
         suspended: Boolean(account && account.suspended),
         freeTier: { consumedAt: textOrNull(freeTier.consumedAt), enforcedAt: textOrNull(freeTier.enforcedAt) },

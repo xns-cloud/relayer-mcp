@@ -243,7 +243,7 @@ describe('hosted app', () => {
         expect(Object.keys(report)).toEqual(['account', 'messages', 'plans', 'unit', 'pricingVersion', 'steps', 'later']);
         expect(report.account.created).toBe(true);
         expect(report.account.summary).toMatch(/^A new XNS storage account was created/);
-        expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
+        expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
         expect(report.account.manage).toContain('https://console.example.test');
         expect(report.messages).toEqual([]);
         expect(report.plans.map((plan) => plan.id)).toEqual(['six', 'twelve']);
@@ -404,7 +404,7 @@ describe('hosted app', () => {
         const result = await callTool('get_account_status', {}, token);
         const report = JSON.parse(result.content[0].text);
         expect(report.totalThisMonthUsd).toBe(1.25);
-        expect(report.accounts).toEqual([{ id: 'a1', name: 'Main', plan: { id: 'six', usdPerTb: 6 }, chargesThisMonthUsd: 1.5, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
+        expect(report.accounts).toEqual([{ id: 'a1', name: 'Main', plan: { id: 'six', kind: null, usdPerTb: 6 }, chargesThisMonthUsd: 1.5, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
         expect(consoleCalls).toEqual([{ route: '/api/mcp/account-status', token, redirect: 'manual' }]);
     });
 

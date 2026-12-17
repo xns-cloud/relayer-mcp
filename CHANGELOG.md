@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.22.1] — 2026-12-17
+
+### Fixed
+
+- `diagnose_relayer_endpoint` reports an address that does not resolve or does not answer as
+  `reachable: false` with the problem, instead of failing the call. Bad URLs and non-public
+  addresses are still refused as errors. A reachable endpoint now says `reachable: true`.
+- `get_account_status` passes on each plan's `kind` (`six`, `twelve`, `free` for the free 100 GB
+  trial, or `other`), so the free trial is no longer shown by its internal plan code.
+
 ## [0.22.0] — 2026-12-17
 
 ### Changed

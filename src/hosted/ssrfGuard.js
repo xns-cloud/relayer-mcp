@@ -91,6 +91,8 @@ function blockedAddressReason(address) {
 }
 
 class EndpointRefused extends Error {}
+// The name did not resolve: a fact about the endpoint, not a refusal of the request.
+class EndpointUnresolved extends EndpointRefused {}
 
 /**
  * Parses and screens a user-supplied endpoint before any request is made.
@@ -154,12 +156,12 @@ async function resolvePublicAddress(target, options = {}) {
             answers = await Promise.race([lookup(target.hostname, { all: true, verbatim: true }), timedOut]);
         } catch (err) {
             const slow = err instanceof LookupTimeout || TIMEOUT_CODES.has(err && err.code);
-            throw new EndpointRefused(slow ? 'The host name did not resolve in time.' : 'The host name does not resolve.');
+            throw new EndpointUnresolved(slow ? 'The host name did not resolve in time.' : 'The host name does not resolve.');
         } finally {
             clearTimeout(timer);
         }
     }
-    if (!Array.isArray(answers) || answers.length === 0) throw new EndpointRefused('The host name did not resolve.');
+    if (!Array.isArray(answers) || answers.length === 0) throw new EndpointUnresolved('The host name did not resolve.');
     const refused = answers.find((answer) => blockedAddressReason(answer.address));
     if (refused) {
         throw new EndpointRefused('The endpoint resolves to a private, loopback, link-local or otherwise non-public address, so it was not contacted.');
@@ -167,4 +169,4 @@ async function resolvePublicAddress(target, options = {}) {
     return { address: answers[0].address, family: answers[0].family, all: answers.map((answer) => answer.address) };
 }
 
-module.exports = { blockedAddressReason, parsePublicHttpsUrl, resolvePublicAddress, EndpointRefused };
+module.exports = { blockedAddressReason, parsePublicHttpsUrl, resolvePublicAddress, EndpointRefused, EndpointUnresolved };
