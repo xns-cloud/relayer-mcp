@@ -296,9 +296,11 @@ the page's buttons, and needs a restart.
 
 `welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge.html`
 (`src/hosted/ui/concierge.html`), which hosts that support MCP Apps show inside the chat: the
-welcome view with the plans and a button for each, and the setup view with the Relayer options and
-the first commands. Most buttons put a line in the chat for Claude to act on; the demo and notice
-buttons open their link. A failed call shows its error. The page is one file
+welcome view with the plans, and the setup view with the Relayer options and the first commands.
+Every step offers both ways: do it right in the page (set up the account on a plan, show a Relayer
+option's setup steps, both by calling this connector's own tools) or open it elsewhere (the plan's
+sign-up page on the XNS website) or, with the offer on, ask Claude to set the Relayer up. A failed
+call shows its error. The page is one file
 that loads nothing from anywhere else. Hosts without MCP Apps get the same facts as text.
 
 `welcome_to_xns` and `set_up_xns_account` add a `messages` list to their answers: notices such as an offer or a deadline.

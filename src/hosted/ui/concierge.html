@@ -32,7 +32,9 @@
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
           display: flex; flex-direction: column; }
-  .card > button { margin-top: auto; align-self: flex-start; }
+  .card > button, .card > .actions { margin-top: auto; align-self: flex-start; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .panel { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 14px; }
   h1 + p + .grid { margin-top: 14px; }
   .price { font-size: 20px; font-weight: 700; margin: 2px 0 6px; }
   ul { margin: 6px 0 10px; padding-left: 18px; }
@@ -82,6 +84,35 @@
   function openLink(url) {
     if (typeof url !== 'string' || url.indexOf('https://') !== 0) return Promise.reject(new Error('not an https link'));
     return request('ui/open-link', { url: url });
+  }
+
+  // Calls one of this connector's own tools straight from the page; no chat line is involved.
+  function callTool(name, args) {
+    return request('tools/call', { name: name, arguments: args }).then(function (result) {
+      if (!result || result.isError) {
+        const text = list(result && result.content).map(function (c) { return str(c && c.text); }).join(' ');
+        throw new Error(text || 'the XNS service did not answer');
+      }
+      return result;
+    });
+  }
+
+  // A button that does one step itself. It is off while the step runs, so a double press cannot
+  // run it twice; afterward it comes back on, with the reason under it if the step failed.
+  function stepButton(label, run, className) {
+    const button = el('button', { text: label, class: className || '', onclick: function () {
+      button.disabled = true;
+      button.textContent = 'Working...';
+      run().then(function () {
+        button.disabled = false;
+        button.textContent = label;
+      }, function (err) {
+        button.disabled = false;
+        button.textContent = label;
+        showNote(button, 'That did not work: ' + str(err && err.message) + '.');
+      });
+    } });
+    return button;
   }
 
   // A button that sends one line to the chat is pressed once: it stays off after the line is
@@ -196,7 +227,12 @@
         el('p', { class: 'muted', text: str(plan.fits) }),
         el('ul', null, list(plan.terms).map(function (t) { return el('li', { text: str(t) }); })),
         plan.fairUse ? el('p', { class: 'muted', text: str(plan.fairUse) }) : null,
-        planShort(plan) ? chatButton('Start on the ' + planShort(plan) + ' plan', 'Set up my XNS account on the ' + planShort(plan) + ' plan.') : null,
+        planShort(plan) ? el('div', { class: 'actions' }, [
+          stepButton('Set up my account on the ' + planShort(plan) + ' plan', function () {
+            return callTool('set_up_xns_account', { plan: plan.id }).then(render);
+          }),
+          plan.signUp ? linkButton('Sign up on the XNS website', plan.signUp) : null,
+        ]) : null,
       ]);
     });
     return [
@@ -229,11 +265,31 @@
         el('p', { text: str(option.fits) }),
         el('div', { class: 'label', text: 'Needs' }),
         el('p', { text: str(option.needs) }),
-        offerSetup
-          ? chatButton('Set it up for me', 'Set up my XNS Relayer on ' + place + ' for me.')
-          : chatButton('Show me how', 'Show me how to set up my XNS Relayer on ' + place + '.'),
+        el('div', { class: 'actions' }, [
+          stepButton('Show me the steps', function () {
+            return callTool('get_relayer_setup_bundle', { target: option.setupTarget }).then(function (result) {
+              showRelayerSteps(where, result.structuredContent || {});
+            });
+          }, offerSetup ? 'quiet' : ''),
+          offerSetup ? chatButton('Have Claude set it up', 'Set up my XNS Relayer on ' + place + ' for me.') : null,
+        ]),
       ]);
     });
+  }
+
+  // The steps for one Relayer option, shown under the cards so the person can copy them.
+  function showRelayerSteps(where, bundle) {
+    const panel = document.getElementById('relayer-steps');
+    if (!panel) return;
+    const body = bundle.userData
+      ? [el('p', { text: 'Paste this into the new server\'s user-data field (' + str(bundle.format) + '):' }), el('pre', { text: str(bundle.userData) })]
+      : [el('pre', { text: list(bundle.steps).map(str).join('\n') })];
+    panel.replaceChildren.apply(panel, [el('h3', { text: 'Steps: ' + where })].concat(body, [
+      el('div', { class: 'label', text: 'Then' }),
+      el('ol', null, list(bundle.nextSteps).map(function (s) { return el('li', { text: str(s) }); })),
+    ]));
+    panel.hidden = false;
+    reportSize();
   }
 
   function renderSetup(data) {
@@ -255,6 +311,7 @@
       el('h2', null, [el('span', { class: 'step', text: '1' }), document.createTextNode('Run your Relayer')]),
       el('p', { text: str(relayer.why) }),
       el('div', { class: 'grid' }, relayerCards(relayer, data.offerSetup === true)),
+      el('div', { id: 'relayer-steps', class: 'panel', hidden: true }),
       el('p', { class: 'muted', text: str(relayer.after) }),
       el('h2', null, [el('span', { class: 'step', text: '2' }), document.createTextNode('Connect your tools')]),
       el('p', { text: str(tools.keys) }),
