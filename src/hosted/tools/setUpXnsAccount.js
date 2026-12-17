@@ -5,6 +5,7 @@ const { AccountServiceError } = require('../consoleClient');
 const { jsonResult, failureResult, ACCOUNT_SETUP } = require('./results');
 const { shapeAccount, UNEXPECTED_ANSWER } = require('./accountShape');
 const { loadData } = require('./estimateStorageCost');
+const { PAGE_META } = require('../concierge');
 
 const TOOL_NAME = 'set_up_xns_account';
 const TITLE = 'Set up XNS account';
@@ -132,7 +133,7 @@ function buildSteps(location) {
 module.exports = function registerSetUpXnsAccount(server, options = {}) {
     const { pricing } = loadData(options.dataDir);
     const plans = plansFrom(pricing);
-    const { consoleClient, messages, consoleUrl } = options;
+    const { consoleClient, messages, consoleUrl, offerSetup = false } = options;
 
     server.registerTool(
         TOOL_NAME,
@@ -144,13 +145,14 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
                 relayerLocation: z.enum(RELAYER_OPTIONS.map((option) => option.id)).optional().describe('Where the Relayer will run. Leave out to get every option.'),
             },
             annotations: { ...ACCOUNT_SETUP, title: TITLE },
+            _meta: PAGE_META,
         },
         async ({ plan, relayerLocation }, extra) => {
             try {
                 const data = await consoleClient.postJson(ACCOUNT_SETUP_PATH, extra.authInfo.token, plan ? { plan } : {});
                 if (!isSetupAnswer(data)) throw new AccountServiceError(UNEXPECTED_ANSWER, 200);
                 const account = accountReport(data, consoleUrl);
-                return jsonResult({
+                const answer = {
                     account,
                     messages: messages.current({ newAccount: account.created }),
                     plans,
@@ -158,7 +160,9 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
                     pricingVersion: pricing.version,
                     steps: buildSteps(relayerLocation).map((step, index) => ({ step: index + 1, ...step })),
                     later: 'get_account_status shows the plan and charges, and list_my_relayers shows the Relayers claimed by this account.',
-                });
+                };
+                // The page reads the same answer, plus whether to show the "set it up for me" buttons.
+                return { ...jsonResult(answer), structuredContent: { ...answer, view: 'setup', offerSetup } };
             } catch (err) {
                 if (err instanceof AccountServiceError) return failureResult(err.message);
                 throw err;
@@ -166,3 +170,6 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
         }
     );
 };
+
+module.exports.plansFrom = plansFrom;
+module.exports.DEMO_URL = DEMO_URL;

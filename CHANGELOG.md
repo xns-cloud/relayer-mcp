@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.21.0] — 2026-12-16
+
+### Added
+
+- Hosted connector: `welcome_to_xns`, open to everyone. It returns what XNS is, why people use it,
+  the plans, why an account is needed, the demo link and the current `everyone` notices.
+- Hosted connector: a page, `ui://xns/concierge.html`, shown inside the chat by hosts that support
+  MCP Apps for `welcome_to_xns` and `set_up_xns_account`. Its buttons put a line in the chat
+  (start on a plan, set up a Relayer) or open a link (the demo, a notice). It loads nothing from anywhere else.
+- Hosted connector: a `get_started` prompt that asks for the welcome page.
+- Hosted connector: `MCP_OFFER_RELAYER_SETUP` (`on` by default). When on, Claude offers to set up
+  the person's Relayer for them where it can run commands, and only after they say yes.
+
+### Changed
+
+- Hosted connector: the server instructions now tell Claude to lead a new person step by step,
+  from the welcome page to the account to the Relayer.
+- Hosted connector: `set_up_xns_account` also returns its answer as structured content for the
+  page; the text answer is unchanged.
+- Hosted connector: the server reports its title as `XNS`.
+- Hosted connector: reading the page and the prompt needs no sign-in.
+
 ## [0.20.0] — 2026-12-16
 
 ### Changed
