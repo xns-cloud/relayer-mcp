@@ -163,9 +163,10 @@
   }
 
   // Only the plans the page knows get a start button, so an unknown plan never sends the wrong one.
-  const PLAN_LABELS = { six: '$6', twelve: '$12' };
   function planShort(plan) {
-    return PLAN_LABELS[plan.id] || null;
+    if (plan.id === 'six') return '$6';
+    if (plan.id === 'twelve') return '$12';
+    return null;
   }
 
   function renderWelcome(data) {
