@@ -99,6 +99,23 @@ describeIfOpenssl('pinnedRequest against a real TLS server', () => {
         expect(error.code).toBe('ETIMEDOUT');
     });
 
+    test('a body that stalls after the headers keeps the answer, marked truncated', async () => {
+        respond = (_req, res) => { res.writeHead(403, { 'Content-Type': 'application/xml' }); res.write('<Error><Code>AccessDenied</Code>'); };
+        const result = await pinned({ timeoutMs: 100 });
+        expect(result.status).toBe(403);
+        expect(result.truncated).toBe(true);
+        expect(result.body).toBe('<Error><Code>AccessDenied</Code>');
+        expect(result.tls.subject).toBe(HOSTNAME);
+    });
+
+    test('a body cut off after the headers keeps the answer, marked truncated', async () => {
+        respond = (_req, res) => { res.writeHead(200); res.write('partial'); setTimeout(() => res.socket.destroy(), 20); };
+        const result = await pinned();
+        expect(result.status).toBe(200);
+        expect(result.truncated).toBe(true);
+        expect(result.body).toBe('partial');
+    });
+
     test('a refused connection carries its code', async () => {
         const error = await pinnedRequest({ hostname: HOSTNAME, port: 1, address: '127.0.0.1', family: 4 }).catch((err) => err);
         expect(error.code).toBe('ECONNREFUSED');

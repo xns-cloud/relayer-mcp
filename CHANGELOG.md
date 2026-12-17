@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.22.1] — 2026-12-17
+
+### Fixed
+
+- `diagnose_relayer_endpoint` reports an address that does not resolve or does not answer as
+  `reachable: false` with the problem, instead of failing the call. Bad URLs and non-public
+  addresses are still refused as errors. A reachable endpoint now says `reachable: true`.
+- `get_account_status` passes on each plan's `kind` (`six`, `twelve`, `free` for the free 100 GB
+  trial, or `other`), so the free trial is no longer shown by its internal plan code.
+- A server that sends its headers and then stops or cuts off the body counts as an answer: the
+  check keeps what arrived instead of failing. A probe cut off before its error code reports its
+  verdict as unknown (null, with a note), not as no.
+
 ## [0.22.0] — 2026-12-17
 
 ### Changed
