@@ -10,7 +10,7 @@ const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./hel
 const pkg = require('../../../package.json');
 
 const CLOUD_INIT = path.join(__dirname, '..', '..', 'hosted', 'data', 'cloud-init.yaml');
-const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers', 'set_up_xns_account'];
+const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers', 'set_up_xns_account', 'welcome_to_xns'];
 const SIGN_IN_TOOLS = ['set_up_xns_account', 'get_account_status', 'list_my_relayers', 'diagnose_relayer_endpoint'];
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
 const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
@@ -116,13 +116,27 @@ describe('hosted app', () => {
         expect(consoleCalls).toEqual([]);
     });
 
-    test('with no token: a session starts, the six tools are listed and the open tools answer', async () => {
+    test('with no token: a session starts, the seven tools are listed and the open tools answer', async () => {
         expect((await post(rpc('initialize', INITIALIZE))).status).toBe(200);
         expect((await post(rpc('ping', {}))).status).toBe(200);
+        const openReads = [
+            ['resources/list', {}, (r) => expect(r.resources.map((x) => x.uri)).toEqual(['ui://xns/concierge.html'])],
+            ['resources/templates/list', {}, (r) => expect(r.resourceTemplates).toEqual([])],
+            ['resources/read', { uri: 'ui://xns/concierge.html' }, (r) => expect(r.contents[0].mimeType).toBe('text/html;profile=mcp-app')],
+            ['prompts/list', {}, (r) => expect(r.prompts.map((x) => x.name)).toEqual(['get_started'])],
+            ['prompts/get', { name: 'get_started' }, (r) => expect(r.messages).toHaveLength(1)],
+        ];
+        for (const [method, params, check] of openReads) {
+            const res = await post(rpc(method, params));
+            expect(res.status).toBe(200);
+            const reply = await res.json();
+            expect(reply.error).toBeUndefined();
+            check(reply.result);
+        }
         const listed = await post(rpc('tools/list', {}));
         expect(listed.status).toBe(200);
         expect((await listed.json()).result.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
-        const calls = [['estimate_storage_cost', { terabytes: 5 }], ['get_relayer_setup_bundle', { target: 'local' }]];
+        const calls = [['welcome_to_xns', {}], ['estimate_storage_cost', { terabytes: 5 }], ['get_relayer_setup_bundle', { target: 'local' }]];
         for (const [name, args] of calls) {
             const result = await callTool(name, args);
             expect(result.isError).toBeFalsy();
@@ -133,7 +147,8 @@ describe('hosted app', () => {
     test('with no token everything else is refused: other methods, unknown tools, batches, odd shapes', async () => {
         const open = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
         const bodies = [
-            rpc('resources/list', {}),
+            rpc('logging/setLevel', { level: 'info' }),
+            rpc('completion/complete', {}),
             rpc('tools/call', { name: 'no_such_tool', arguments: {} }),
             rpc('tools/call', { name: ['estimate_storage_cost'], arguments: { terabytes: 5 } }),
             rpc('tools/call', { arguments: {} }),
@@ -358,7 +373,7 @@ describe('hosted app', () => {
         expect((await post(rpc('tools/list', {}), 'garbage')).status).toBe(401);
     });
 
-    test('tools/list after sign-in lists the six tools with hints', async () => {
+    test('tools/list after sign-in lists the seven tools with hints', async () => {
         const token = await signer.sign();
         const res = await post(rpc('tools/list', {}), token);
         const { tools } = (await res.json()).result;

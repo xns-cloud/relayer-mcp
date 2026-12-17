@@ -1,0 +1,165 @@
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createApp } = require('../../hosted/app');
+const { loadConfig } = require('../../hosted/config');
+const { createTokenVerifier } = require('../../hosted/tokenVerifier');
+const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
+
+const PAGE_URI = 'ui://xns/concierge.html';
+const PAGE_FILE = path.join(__dirname, '..', '..', 'hosted', 'ui', 'concierge.html');
+const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
+const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
+const SETUP_ANSWER = { created: true, accounts: [{ id: 'a1', name: 'Primary Account', plan: { id: 'six', usdPerTb: 6 } }] };
+
+function rpc(method, params) {
+    return JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+}
+
+async function startApp(signer, configOverrides) {
+    const config = testConfig(configOverrides);
+    const verifier = createTokenVerifier({
+        issuer: ISSUER, jwksUrl: config.jwksUrl, resourceUrl: RESOURCE, clientId: CLIENT_ID, fetchImpl: signer.fetchImpl,
+    });
+    const fakeConsole = async () => ({ status: 200, text: async () => JSON.stringify(SETUP_ANSWER) });
+    const app = createApp({ config, verifier, logWrite: () => {}, fetchImpl: fakeConsole });
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    async function call(method, params, token) {
+        const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: rpc(method, params) });
+        expect(res.status).toBe(200);
+        return (await res.json()).result;
+    }
+    return { call, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+describe('hosted concierge', () => {
+    let signer;
+    let offering;
+    let notOffering;
+
+    beforeAll(async () => {
+        signer = await createSigner();
+        offering = await startApp(signer, { offerSetup: true });
+        notOffering = await startApp(signer, { offerSetup: false });
+    });
+
+    afterAll(async () => {
+        await offering.close();
+        await notOffering.close();
+    });
+
+    test('the server names itself XNS in capitals', async () => {
+        const result = await offering.call('initialize', INITIALIZE);
+        expect(result.serverInfo.title).toBe('XNS');
+    });
+
+    test('the instructions tell Claude to lead, and to offer the Relayer setup only when the setting is on', async () => {
+        const on = (await offering.call('initialize', INITIALIZE)).instructions;
+        const off = (await notOffering.call('initialize', INITIALIZE)).instructions;
+        for (const text of [on, off]) {
+            expect(text).toContain('call welcome_to_xns first');
+            expect(text).toContain('Never run a command on the person\'s computer without their yes.');
+        }
+        expect(on).toContain('offer to set the Relayer up for them');
+        expect(on).toContain('run them only after they say yes');
+        expect(off).not.toContain('offer to set the Relayer up for them');
+        expect(off).toContain('walk them through running them');
+    });
+
+    test('welcome_to_xns answers without sign-in with the plans, the demo and the page data', async () => {
+        const result = await offering.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
+        expect(result.isError).toBeFalsy();
+        const welcome = result.structuredContent;
+        expect(welcome.view).toBe('welcome');
+        expect(welcome.plans.map((plan) => [plan.id, plan.price])).toEqual([
+            ['six', `$${PRICING.six_dollar_plan.priceSpecification.price} per TB per month`],
+            ['twelve', `$${PRICING.twelve_dollar_plan.priceSpecification.price} per TB per month`],
+        ]);
+        expect(welcome.demo).toBe('https://xns.tech/demo');
+        expect(welcome.unit).toBe('1 TB = 1024 GB.');
+        expect(welcome.messages).toEqual([]);
+        // Hosts that show no page still get the same facts as text.
+        const text = result.content[0].text;
+        expect(text).toContain('$6 plan, $6.00 per TB per month');
+        expect(text).toContain('https://xns.tech/demo');
+    });
+
+    test('only the welcome and setup tools point at the page', async () => {
+        const { tools } = await offering.call('tools/list', {});
+        const withPage = tools.filter((tool) => tool._meta && tool._meta.ui).map((tool) => tool.name).sort();
+        expect(withPage).toEqual(['set_up_xns_account', 'welcome_to_xns']);
+        for (const tool of tools.filter((t) => withPage.includes(t.name))) {
+            expect(tool._meta).toEqual({ ui: { resourceUri: PAGE_URI }, 'ui/resourceUri': PAGE_URI });
+        }
+    });
+
+    test('the page is served as an app page from the connector\'s fixed origin, with no network access', async () => {
+        const { contents } = await offering.call('resources/read', { uri: PAGE_URI });
+        expect(contents).toHaveLength(1);
+        const [page] = contents;
+        expect(page.mimeType).toBe('text/html;profile=mcp-app');
+        // sha256('https://mcp.example.test/mcp'), first 32 hex characters, worked out separately.
+        const domain = '098dba724f752c0f4518dcba8e40f244.claudemcpcontent.com';
+        expect(page._meta.ui).toEqual({ domain, prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } });
+        expect(page.text).toBe(fs.readFileSync(PAGE_FILE, 'utf8'));
+    });
+
+    test('the page loads nothing from elsewhere and never writes data as HTML', () => {
+        const html = fs.readFileSync(PAGE_FILE, 'utf8');
+        expect(html).not.toMatch(/\s(src|href)\s*=/i);
+        expect(html).not.toMatch(/@import|url\(/i);
+        expect(html).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+        expect(html).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket/);
+    });
+
+    test('set_up_xns_account gives the page its data and whether to offer the setup; the text answer is unchanged', async () => {
+        const token = await signer.sign();
+        for (const [app, offerSetup] of [[offering, true], [notOffering, false]]) {
+            const result = await app.call('tools/call', { name: 'set_up_xns_account', arguments: { plan: 'six' } }, token);
+            expect(result.isError).toBeFalsy();
+            const report = JSON.parse(result.content[0].text);
+            expect(Object.keys(report)).toEqual(['account', 'messages', 'plans', 'unit', 'pricingVersion', 'steps', 'later']);
+            expect(result.structuredContent).toEqual({ view: 'setup', offerSetup, ...report });
+        }
+    });
+
+    test('the welcome page carries the notices for everyone, never those meant for new accounts', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'concierge-'));
+        const file = path.join(dir, 'messages.json');
+        fs.writeFileSync(file, JSON.stringify({ messages: [
+            { title: 'For everyone', text: 'Shown on the welcome page.' },
+            { title: 'For new accounts', text: 'Shown only when an account is created.', audience: 'new_accounts' },
+        ] }));
+        const app = await startApp(signer, { offerSetup: true, messagesFile: file });
+        try {
+            const result = await app.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
+            expect(result.structuredContent.messages).toEqual([{ title: 'For everyone', text: 'Shown on the welcome page.' }]);
+            expect(result.content[0].text).toContain('Notice: For everyone. Shown on the welcome page.');
+            expect(result.content[0].text).not.toContain('For new accounts');
+        } finally {
+            await app.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('the get_started prompt asks for the welcome page', async () => {
+        const { prompts } = await offering.call('prompts/list', {});
+        expect(prompts.map((prompt) => [prompt.name, prompt.title])).toEqual([['get_started', 'Get started with XNS']]);
+        const { messages } = await offering.call('prompts/get', { name: 'get_started' });
+        expect(messages).toEqual([{ role: 'user', content: { type: 'text', text: 'Show me the XNS welcome page and help me get set up.' } }]);
+    });
+});
+
+describe('MCP_OFFER_RELAYER_SETUP', () => {
+    test('is on unless set to "off", and refuses anything else', () => {
+        expect(loadConfig({}).offerSetup).toBe(true);
+        expect(loadConfig({ MCP_OFFER_RELAYER_SETUP: 'on' }).offerSetup).toBe(true);
+        expect(loadConfig({ MCP_OFFER_RELAYER_SETUP: 'off' }).offerSetup).toBe(false);
+        expect(() => loadConfig({ MCP_OFFER_RELAYER_SETUP: 'false' })).toThrow('MCP_OFFER_RELAYER_SETUP must be "on" or "off"');
+    });
+});

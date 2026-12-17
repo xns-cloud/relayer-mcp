@@ -26,6 +26,13 @@ function requireHttpsUrl(name, value) {
     return parsed;
 }
 
+// On unless set to "off": whether Claude is told to offer to set up the person's Relayer for them.
+function parseOfferSetup(raw) {
+    if (raw === undefined || raw === '' || raw === 'on') return true;
+    if (raw === 'off') return false;
+    throw new Error('MCP_OFFER_RELAYER_SETUP must be "on" or "off"');
+}
+
 function parsePort(raw) {
     if (raw === undefined || raw === '') return DEFAULT_PORT;
     const port = Number(raw);
@@ -38,7 +45,7 @@ function parsePort(raw) {
 /**
  * @param {NodeJS.ProcessEnv} env
  * @returns {{port:number, resourceUrl:string, issuer:string, jwksUrl:string, clientId:string,
- *            consoleBaseUrl:string, docsUrl:string, messagesFile:(string|undefined)}}
+ *            consoleBaseUrl:string, docsUrl:string, messagesFile:(string|undefined), offerSetup:boolean}}
  */
 function loadConfig(env = process.env) {
     const resource = requireHttpsUrl('MCP_RESOURCE_URL', env.MCP_RESOURCE_URL || DEFAULT_RESOURCE_URL);
@@ -57,6 +64,7 @@ function loadConfig(env = process.env) {
         docsUrl: docs.href,
         // A JSON file of notices for set_up_xns_account; unset uses the empty list in the image.
         messagesFile: env.MCP_MESSAGES_FILE || undefined,
+        offerSetup: parseOfferSetup(env.MCP_OFFER_RELAYER_SETUP),
     };
 }
 

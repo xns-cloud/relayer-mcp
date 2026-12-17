@@ -8,12 +8,12 @@ const { createRequestLogger, createDiagnosticLogger, methodLabel } = require('./
 const { createConsoleClient } = require('./consoleClient');
 const { createMessageSource } = require('./messages');
 const { failureResult } = require('./tools/results');
+const { buildInstructions, loadPage, registerConciergePage } = require('./concierge');
 const pkg = require('../../package.json');
 
 const MAX_BODY = '256kb';
-const SERVER_INSTRUCTIONS = 'XNS is S3-compatible cloud object storage: $6 or $12 per TB a month (1 TB = 1024 GB). These tools create the signed-in user\'s XNS storage account and give the steps to a working Relayer, estimate storage cost, produce Relayer setup text, read the account\'s status and Relayers, and check a Relayer\'s public https address. set_up_xns_account creates the account when the user has none, on the plan they chose; for a person new to XNS it comes before the other account tools. Nothing else is changed by any tool. estimate_storage_cost and get_relayer_setup_bundle answer without sign-in; the others need the user\'s XNS sign-in, and a person new to XNS can register on the sign-in page.';
-
 const TOOL_MODULES = [
+    require('./tools/welcomeToXns'),
     require('./tools/setUpXnsAccount'),
     require('./tools/getAccountStatus'),
     require('./tools/estimateStorageCost'),
@@ -32,8 +32,14 @@ const TOOL_MODULES = [
 // the client treat the whole server as needing sign-in and hide every tool, the open ones too.
 // DECISION: this stays a list of named methods, so a method added later is refused until it is
 // listed here.
-const OPEN_METHODS = new Set(['server/discover', 'initialize', 'notifications/initialized', 'ping', 'tools/list']);
-const OPEN_TOOLS = new Set(['estimate_storage_cost', 'get_relayer_setup_bundle']);
+// The page and the prompt are the same for everyone, so reading them needs no sign-in either.
+const OPEN_METHODS = new Set([
+    'server/discover', 'initialize', 'notifications/initialized', 'ping', 'tools/list',
+    'resources/list', 'resources/templates/list', 'resources/read', 'prompts/list', 'prompts/get',
+]);
+const OPEN_TOOLS = new Set(['welcome_to_xns', 'estimate_storage_cost', 'get_relayer_setup_bundle']);
+
+const GET_STARTED_PROMPT = 'Show me the XNS welcome page and help me get set up.';
 
 // Requests without sign-in share one budget, so a flood of them cannot crowd out signed-in
 // callers, who are never counted against it.
@@ -107,6 +113,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     // Read the data files now, once, and fail at start-up if one is missing.
     require('./tools/estimateStorageCost').loadData(toolOptions.dataDir);
     require('./tools/getRelayerSetupBundle').loadCloudInit(toolOptions.dataDir);
+    loadPage();
     const app = express();
     app.disable('x-powered-by');
     const logRequest = createRequestLogger(logWrite);
@@ -133,10 +140,19 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
         app.get(route, (_req, res) => { res.json(resourceMetadata); });
     }
 
+    const offerSetup = config.offerSetup === true;
+    const instructions = buildInstructions({ offerSetup });
+
     function buildServer(meta) {
-        const server = new McpServer({ name: pkg.mcpName, version: pkg.version }, { instructions: SERVER_INSTRUCTIONS });
+        const server = new McpServer({ name: pkg.mcpName, title: 'XNS', version: pkg.version }, { instructions });
         const registrar = instrument(server, meta, logFailure);
-        for (const register of TOOL_MODULES) register(registrar, { consoleClient, messages, consoleUrl: config.consoleBaseUrl, ...toolOptions });
+        const toolContext = { consoleClient, messages, consoleUrl: config.consoleBaseUrl, offerSetup, ...toolOptions };
+        for (const register of TOOL_MODULES) register(registrar, toolContext);
+        registerConciergePage(server, { resourceUrl: config.resourceUrl });
+        server.registerPrompt('get_started', {
+            title: 'Get started with XNS',
+            description: 'Shows the XNS welcome page and walks you through setting up storage.',
+        }, () => ({ messages: [{ role: 'user', content: { type: 'text', text: GET_STARTED_PROMPT } }] }));
         return server;
     }
 

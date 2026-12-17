@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>XNS</title>
+<style>
+  :root {
+    --bg: #ffffff; --card: #f5f7fa; --text: #14181f; --muted: #5b6472; --line: #dde2ea;
+    --accent: #1f6feb; --accent-text: #ffffff; --good: #1a7f37; --notice: #fff4d6; --notice-line: #e5c15c;
+  }
+  :root[data-theme="dark"] {
+    --bg: #15181d; --card: #1e232b; --text: #e8ebf0; --muted: #9aa4b2; --line: #2e3540;
+    --accent: #4c8dff; --accent-text: #0b0d10; --good: #3fb950; --notice: #2b2514; --notice-line: #8a6d1f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15181d; --card: #1e232b; --text: #e8ebf0; --muted: #9aa4b2; --line: #2e3540;
+      --accent: #4c8dff; --accent-text: #0b0d10; --good: #3fb950; --notice: #2b2514; --notice-line: #8a6d1f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text);
+         font: 15px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+  h1 { font-size: 22px; margin: 4px 0 4px; }
+  h2 { font-size: 16px; margin: 22px 0 10px; }
+  h3 { font-size: 15px; margin: 0 0 6px; }
+  p { margin: 0 0 8px; }
+  .brand { font-weight: 800; letter-spacing: 0.08em; color: var(--accent); font-size: 13px; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+          display: flex; flex-direction: column; }
+  .card > button { margin-top: auto; align-self: flex-start; }
+  h1 + p + .grid { margin-top: 14px; }
+  .price { font-size: 20px; font-weight: 700; margin: 2px 0 6px; }
+  ul { margin: 6px 0 10px; padding-left: 18px; }
+  button { font: inherit; font-weight: 600; border-radius: 8px; padding: 8px 14px; cursor: pointer;
+           border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); }
+  button.quiet { background: transparent; color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .status { border-left: 4px solid var(--good); padding: 8px 12px; background: var(--card); border-radius: 6px; margin: 10px 0; }
+  .step { display: inline-block; min-width: 22px; height: 22px; border-radius: 11px; text-align: center;
+          background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 700; margin-right: 8px; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+        overflow-x: auto; font: 13px/1.45 var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace); margin: 6px 0; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-top: 6px; }
+  #app:empty::before { content: "Loading XNS..."; color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(function () {
+  'use strict';
+
+  // ---- Talking to the host (MCP Apps: JSON-RPC over postMessage) ----
+  let nextId = 1;
+  const pending = new Map();
+
+  function request(method, params) {
+    return new Promise(function (resolve, reject) {
+      const id = nextId++;
+      pending.set(id, { resolve: resolve, reject: reject });
+      window.parent.postMessage({ jsonrpc: '2.0', id: id, method: method, params: params }, '*');
+    });
+  }
+
+  function notify(method, params) {
+    window.parent.postMessage({ jsonrpc: '2.0', method: method, params: params }, '*');
+  }
+
+  // Puts a line in the chat as if the person typed it, so Claude takes the next step.
+  function say(text) {
+    return request('ui/message', { role: 'user', content: { type: 'text', text: text } });
+  }
+
+  function openLink(url) {
+    if (typeof url !== 'string' || url.indexOf('https://') !== 0) return Promise.reject(new Error('not an https link'));
+    return request('ui/open-link', { url: url });
+  }
+
+  // A button that sends one line to the chat is pressed once: it stays off after the line is
+  // sent, so a double press cannot start the same setup twice. If the host refuses, it comes
+  // back on and says so.
+  function chatButton(label, line, className) {
+    const button = el('button', { text: label, class: className || '', onclick: function () {
+      button.disabled = true;
+      say(line).then(function () { button.textContent = 'Sent to the chat'; }, function () {
+        button.disabled = false;
+        showNote('That could not be sent. Type it in the chat instead: ' + line);
+      });
+    } });
+    return button;
+  }
+
+  function linkButton(label, url) {
+    return el('button', { class: 'quiet', text: label, onclick: function () {
+      openLink(url).catch(function () { showNote('That link could not be opened: ' + url); });
+    } });
+  }
+
+  function showNote(text) {
+    const note = document.getElementById('note');
+    if (!note) return;
+    note.textContent = text;
+    reportSize();
+  }
+
+  function applyTheme(context) {
+    if (context && (context.theme === 'light' || context.theme === 'dark')) {
+      document.documentElement.setAttribute('data-theme', context.theme);
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== '2.0') return;
+    if (msg.id !== undefined && !msg.method && pending.has(msg.id)) {
+      const waiter = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) waiter.reject(msg.error); else waiter.resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'ui/notifications/tool-result') {
+      render(msg.params || {});
+    } else if (msg.method === 'ui/notifications/host-context-changed') {
+      applyTheme(msg.params);
+    } else if (msg.id !== undefined && msg.method) {
+      // A request from the host this page has nothing to add to: answer so it does not wait.
+      window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+    }
+  });
+
+  // ---- Building the page: text is always set as text, never as HTML ----
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        if (key === 'text') node.textContent = attrs.text;
+        else if (key === 'onclick') node.addEventListener('click', attrs.onclick);
+        else node.setAttribute(key, attrs[key]);
+      });
+    }
+    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+    return node;
+  }
+
+  function str(value) { return typeof value === 'string' ? value : ''; }
+  function list(value) { return Array.isArray(value) ? value : []; }
+
+  function noticeCards(messages) {
+    return list(messages).map(function (m) {
+      return el('div', { class: 'notice' }, [
+        el('h3', { text: str(m.title) }),
+        el('p', { text: str(m.text) }),
+        m.link ? linkButton('Learn more', m.link) : null,
+      ]);
+    });
+  }
+
+  function planShort(plan) {
+    return plan.id === 'twelve' ? '$12' : '$6';
+  }
+
+  function renderWelcome(data) {
+    const plans = list(data.plans).map(function (plan) {
+      return el('div', { class: 'card' }, [
+        el('h3', { text: str(plan.name) }),
+        el('div', { class: 'price', text: str(plan.price) }),
+        el('p', { class: 'muted', text: str(plan.fits) }),
+        el('ul', null, list(plan.terms).map(function (t) { return el('li', { text: str(t) }); })),
+        plan.fairUse ? el('p', { class: 'muted', text: str(plan.fairUse) }) : null,
+        chatButton('Start on the ' + planShort(plan) + ' plan', 'Set up my XNS account on the ' + planShort(plan) + ' plan.'),
+      ]);
+    });
+    return [
+      el('div', { class: 'brand', text: 'XNS' }),
+      el('h1', { text: str(data.headline) }),
+      el('p', { class: 'muted', text: str(data.pitch) }),
+      el('div', { class: 'grid' }, list(data.reasons).map(function (r) {
+        return el('div', { class: 'card' }, [el('h3', { text: str(r.title) }), el('p', { text: str(r.text) })]);
+      })),
+    ].concat(noticeCards(data.messages), [
+      el('h2', { text: 'Plans' }),
+      el('p', { class: 'muted', text: str(data.unit) }),
+      el('div', { class: 'grid' }, plans),
+      el('h2', { text: 'Why an account?' }),
+      el('p', { text: str(data.whyAccount) }),
+      el('div', { class: 'row' }, [
+        linkButton('Watch the demo', data.demo),
+        chatButton('Ask a question', 'I have a question about XNS before I sign up.', 'quiet'),
+      ]),
+    ]);
+  }
+
+  function relayerCards(step, offerSetup) {
+    return list(step.options).map(function (option) {
+      const where = str(option.where).replace(/\.$/, '');
+      const place = where.charAt(0).toLowerCase() + where.slice(1);
+      return el('div', { class: 'card' }, [
+        el('h3', { text: where }),
+        el('div', { class: 'label', text: 'Good for' }),
+        el('p', { text: str(option.fits) }),
+        el('div', { class: 'label', text: 'Needs' }),
+        el('p', { text: str(option.needs) }),
+        offerSetup
+          ? chatButton('Set it up for me', 'Set up my XNS Relayer on ' + place + ' for me.')
+          : chatButton('Show me how', 'Show me how to set up my XNS Relayer on ' + place + '.'),
+      ]);
+    });
+  }
+
+  function renderSetup(data) {
+    const account = data.account || {};
+    const steps = list(data.steps);
+    const relayer = steps.find(function (s) { return Array.isArray(s.options); }) || {};
+    const tools = steps.find(function (s) { return s.cli; }) || {};
+    const demo = steps.find(function (s) { return s.link; }) || {};
+    const names = list(account.accounts).map(function (a) { return str(a.name); }).filter(Boolean);
+    const cli = tools.cli || {};
+    return [
+      el('div', { class: 'brand', text: 'XNS' }),
+      el('h1', { text: account.created ? 'Your XNS account is ready.' : 'You already have an XNS account.' }),
+      el('div', { class: 'status' }, [
+        el('p', { text: str(account.summary) }),
+        names.length ? el('p', { class: 'muted', text: 'Accounts: ' + names.join(', ') }) : null,
+      ]),
+    ].concat(noticeCards(data.messages), [
+      el('h2', null, [el('span', { class: 'step', text: '1' }), document.createTextNode('Run your Relayer')]),
+      el('p', { text: str(relayer.why) }),
+      el('div', { class: 'grid' }, relayerCards(relayer, data.offerSetup === true)),
+      el('p', { class: 'muted', text: str(relayer.after) }),
+      el('h2', null, [el('span', { class: 'step', text: '2' }), document.createTextNode('Connect your tools')]),
+      el('p', { text: str(tools.keys) }),
+      el('p', { text: str(cli.what) }),
+      el('pre', { text: list(cli.firstCommands).map(str).join('\n') }),
+      el('p', { class: 'muted', text: str(tools.otherApps) }),
+      el('div', { class: 'row' }, [
+        demo.link ? linkButton('Watch the demo', demo.link) : null,
+        chatButton('Get the xns command-line tool', 'How do I install the xns command-line tool on my computer?', 'quiet'),
+      ]),
+      el('p', { class: 'muted', text: str(account.manage) }),
+    ]);
+  }
+
+  // A failed call carries only text: show it, so the page never sits on "Loading".
+  function renderProblem(result) {
+    const text = list(result.content).map(function (c) { return str(c && c.text); }).filter(Boolean).join(' ');
+    return [
+      el('div', { class: 'brand', text: 'XNS' }),
+      el('h1', { text: 'That did not work this time.' }),
+      el('p', { text: text || 'The XNS service did not answer. Try again in a moment.' }),
+    ];
+  }
+
+  function render(result) {
+    const data = result.structuredContent;
+    let parts;
+    if (result.isError || !data || typeof data !== 'object') parts = renderProblem(result);
+    else if (data.view === 'setup') parts = renderSetup(data);
+    else parts = renderWelcome(data);
+    const app = document.getElementById('app');
+    app.replaceChildren.apply(app, parts.filter(Boolean).concat([el('p', { id: 'note', class: 'muted' })]));
+    reportSize();
+  }
+
+  function reportSize() {
+    notify('ui/notifications/size-changed', { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight });
+  }
+
+  if (typeof ResizeObserver === 'function') new ResizeObserver(reportSize).observe(document.body);
+
+  request('ui/initialize', {
+    protocolVersion: '2026-01-26',
+    appInfo: { name: 'XNS', version: '1' },
+    appCapabilities: {},
+  }).then(function (result) {
+    applyTheme(result && result.hostContext);
+    notify('ui/notifications/initialized', {});
+    reportSize();
+  }).catch(function () {
+    notify('ui/notifications/initialized', {});
+  });
+})();
+</script>
+</body>
+</html>

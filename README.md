@@ -257,19 +257,19 @@ The short version:
 
 ## Hosted connector (source only)
 
-`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves six tools over
+`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves seven tools over
 stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension. Build it
 with `Dockerfile.hosted`.
 
 `set_up_xns_account` is the one tool that writes. It asks the account service to create the
 signed-in user's storage account on the chosen plan when they have none, and returns the account
 with the steps from there to a working S3 address. An account that already exists is returned
-unchanged. A person new to XNS registers on the sign-in page the client opens. The other five tools
+unchanged. A person new to XNS registers on the sign-in page the client opens. The other six tools
 are read-only.
 
-Two tools answer without sign-in, because they return the same text to everyone:
-`estimate_storage_cost` and `get_relayer_setup_bundle`. Starting a session and listing the tools
-need no sign-in either. `set_up_xns_account`, `get_account_status`, `list_my_relayers` and
+Three tools answer without sign-in, because they return the same text to everyone:
+`welcome_to_xns`, `estimate_storage_cost` and `get_relayer_setup_bundle`. Starting a session,
+listing the tools and reading the page and the `get_started` prompt need no sign-in either. `set_up_xns_account`, `get_account_status`, `list_my_relayers` and
 `diagnose_relayer_endpoint` need an OAuth bearer token, checked against the identity provider's
 public keys (issuer, audience, authorized party, expiry, subject). Called without one, they get
 HTTP 401 with a `WWW-Authenticate` header that names the sign-in metadata, so a client can start
@@ -287,7 +287,21 @@ never counted, and neither are requests refused with 401. Two processes behind o
 keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
 place that sees those addresses.
 
-`set_up_xns_account` adds a `messages` list to its answer: notices such as an offer or a deadline.
+The server instructions tell Claude to lead a new person through getting started: show the welcome
+page, say why an account is needed, set the account up on the plan they pick, then help them choose
+where their Relayer runs. With `MCP_OFFER_RELAYER_SETUP` on (the default), Claude then offers to set
+the Relayer up for them, running the commands only after they say yes, where it can run commands at
+all; set it to `off` and Claude gives the steps instead. The setting changes the instructions and
+the page's buttons, and needs a restart.
+
+`welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge.html`
+(`src/hosted/ui/concierge.html`), which hosts that support MCP Apps show inside the chat: the
+welcome view with the plans and a button for each, and the setup view with the Relayer options and
+the first commands. Most buttons put a line in the chat for Claude to act on; the demo and notice
+buttons open their link. A failed call shows its error. The page is one file
+that loads nothing from anywhere else. Hosts without MCP Apps get the same facts as text.
+
+`welcome_to_xns` and `set_up_xns_account` add a `messages` list to their answers: notices such as an offer or a deadline.
 They come from a JSON file, `src/hosted/data/messages.json` in the image (empty) or the file
 `MCP_MESSAGES_FILE` names, so they change without a new build:
 
@@ -297,7 +311,7 @@ They come from a JSON file, `src/hosted/data/messages.json` in the image (empty)
 
 `title` (up to 80 characters) and `text` (up to 500) are required. `link` must be https. `audience`
 is `everyone` (the default) or `new_accounts`, which shows the message only in the answer that
-created the account. `from` and `through` are real UTC days, both included, with `from` no later
+created the account; the welcome page shows only `everyone` messages. `from` and `through` are real UTC days, both included, with `from` no later
 than `through`. At most five messages. A file that breaks these rules stops the server at start-up;
 a bad edit while it runs is logged once and the last good list stays in use until the file is
 fixed. The file is read on each call and its text compared, so any edit is picked up. In a container, mount the directory that holds the file, not the file alone: an editor that
@@ -305,7 +319,7 @@ saves by replacing the file leaves a single-file mount pointing at the old copy.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
 `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`,
-`MCP_MESSAGES_FILE` (unset).
+`MCP_MESSAGES_FILE` (unset), `MCP_OFFER_RELAYER_SETUP` (`on`).
 `GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price and
 template files.
 
