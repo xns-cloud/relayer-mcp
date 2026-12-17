@@ -113,11 +113,18 @@
     return '(Host said: ' + reason + '; offers ' + capability + ': ' + offered + '.)';
   }
 
-  // Shows the note right under the button that failed, where the person is looking.
+  // Shows the note right under the button that failed, where the person is looking. If the page
+  // was redrawn while the request was out, the button is gone, so the note goes at the top instead.
   function showNote(button, text) {
-    const old = button.parentNode && button.parentNode.querySelector('.note');
-    if (old) old.remove();
-    button.insertAdjacentElement('afterend', el('p', { class: 'muted note', text: text }));
+    const note = el('p', { class: 'muted note', text: text });
+    if (document.contains(button)) {
+      const old = button.nextElementSibling;
+      if (old && old.classList.contains('note')) old.remove();
+      button.insertAdjacentElement('afterend', note);
+    } else {
+      const app = document.getElementById('app');
+      app.insertBefore(note, app.firstChild);
+    }
     reportSize();
   }
 
