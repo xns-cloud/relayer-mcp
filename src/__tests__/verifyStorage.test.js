@@ -1017,7 +1017,10 @@ describe('verify_storage', () => {
         const parsed = JSON.parse(result.content[0].text);
 
         expect(parsed.success).toBe(true);
-        for (const [url] of httpMock.post.mock.calls) expect(url.startsWith('https://relayer.example.com/')).toBe(true);
+        const tokenCalls = [...httpMock.post.mock.calls, ...httpMock.del.mock.calls];
+        expect(httpMock.post).toHaveBeenCalled();
+        expect(httpMock.del).toHaveBeenCalled();
+        for (const [url] of tokenCalls) expect(url.startsWith('https://relayer.example.com/')).toBe(true);
         expect(parsed.endpoint).toBe('https://s3.example.com');
         expect(s3Cfg.endpoint).toBe('https://s3.example.com');
     });
@@ -1036,6 +1039,50 @@ describe('verify_storage', () => {
 
         expect(parsed.success).toBe(true);
         expect(parsed.endpoint).toBe('https://relayer.example.com:9000');
+    });
+
+    test('an endpoint the caller passes wins over the configured S3 endpoint', async () => {
+        const s3 = createPassingS3Mock();
+        const handler = registerWithOptions({
+            httpClient: createMintingHttpMock(),
+            createS3Client: () => s3,
+            relayerUiBase: 'https://relayer.example.com',
+            s3Endpoint: 'https://s3.example.com',
+        });
+
+        const result = await handler({ muse_token: 'jwt', endpoint: 'http://localhost:9000' });
+
+        expect(JSON.parse(result.content[0].text).endpoint).toBe('http://localhost:9000');
+    });
+
+    test('a caller-chosen relayer_ui_url keeps Docker detection, not the configured S3 endpoint', async () => {
+        const s3 = createPassingS3Mock();
+        const httpMock = createMintingHttpMock();
+        const handler = registerWithOptions({
+            httpClient: httpMock,
+            createS3Client: () => s3,
+            relayerUiBase: 'https://relayer.example.com',
+            s3Endpoint: 'https://s3.example.com',
+        });
+
+        const result = await handler({ muse_token: 'jwt', relayer_ui_url: 'http://192.168.1.50:8888' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(true);
+        expect(parsed.endpoint).toBe('http://localhost:9000');
+        for (const [url] of httpMock.post.mock.calls) expect(url.startsWith('http://192.168.1.50:8888/')).toBe(true);
+    });
+
+    test('the derived S3 endpoint keeps a path prefix, as setup_cli_credentials saves it', async () => {
+        const handler = registerWithOptions({
+            httpClient: createMintingHttpMock(),
+            createS3Client: () => createPassingS3Mock(),
+            relayerUiBase: 'https://relayer.example.com/relayer',
+        });
+
+        const result = await handler({ muse_token: 'jwt' });
+
+        expect(JSON.parse(result.content[0].text).endpoint).toBe('https://relayer.example.com:9000/relayer');
     });
 
     test('CR MR29: explicit muse_token still works against a custom (allowlisted) relayer_ui_url', async () => {

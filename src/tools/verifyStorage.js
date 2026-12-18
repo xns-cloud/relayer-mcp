@@ -54,7 +54,6 @@ module.exports = function registerVerifyStorage(server, options = {}) {
         url.port = '9000';
         url.username = '';
         url.password = '';
-        url.pathname = '';
         url.search = '';
         url.hash = '';
         return url.toString().replace(/\/$/, '');
@@ -64,7 +63,7 @@ module.exports = function registerVerifyStorage(server, options = {}) {
         'verify_storage',
         {
             title: 'Verify storage',
-            description: 'Verify the S3-compatible storage gateway is working by performing a round-trip test: create a test bucket, upload a small object, download it, and compare. Provisions a temporary scoped IAM credential automatically using your OIDC session — no manual key management needed. The throwaway credential and test data are removed after the test, pass or fail. By default targets port 9000 on the machine the Docker daemon runs on (auto-detected from the Docker context); pass endpoint to override.',
+            description: 'Verify the S3-compatible storage gateway is working by performing a round-trip test: create a test bucket, upload a small object, download it, and compare. Provisions a temporary scoped IAM credential automatically using your OIDC session — no manual key management needed. The throwaway credential and test data are removed after the test, pass or fail. By default targets the Relayer this server is set up for (XNS_RELAYER_URL and XNS_S3_ENDPOINT); with neither set, port 9000 on the machine the Docker daemon runs on (auto-detected from the Docker context). Pass endpoint to override.',
             inputSchema: {
                 muse_token: z.string().trim().min(1).optional().describe('Optional Keycloak/Muse token override. Usually omitted — without it (and without access keys) the tool reuses the sign-in session from get_host_tags/configure_vpd, or starts a browser sign-in if there is none.'),
                 access_key_id: z.string().optional().describe('S3 access key ID — when provided with secret_access_key, skips automatic credential provisioning'),
@@ -112,7 +111,9 @@ module.exports = function registerVerifyStorage(server, options = {}) {
                     throw safeError(`relayer_ui_url rejected: ${hostCheck.reason}`);
                 }
 
-                if (!endpoint) {
+                // The configured S3 endpoint belongs to the configured Relayer: a caller-chosen
+                // relayer_ui_url mints keys on another Relayer, so it keeps Docker detection.
+                if (!endpoint && baseUrl === serverOwnedBase) {
                     endpoint = configuredS3Endpoint();
                 }
                 if (!endpoint) {

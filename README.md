@@ -180,7 +180,7 @@ By default the tools expect a Relayer on this machine. To use one on a cloud ser
 | Variable | Meaning | Default |
 |---|---|---|
 | `XNS_RELAYER_URL` | Relayer UI base URL, used by tools 6-15 | `http://localhost:8888` |
-| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23, the endpoint `setup_cli_credentials` saves and the one `verify_storage` tests | the profile's `endpoint`, else `http://localhost:9000` |
+| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23, the endpoint `setup_cli_credentials` saves and the one `verify_storage` tests | tools 16-23: the profile's `endpoint`, else `http://localhost:9000`; `verify_storage`: see below |
 
 Both must be `https://` unless the host is `localhost`, a loopback address, a private-network address (`10/8`, `172.16/12`, `192.168/16`) or a `*.local` name. A plain `http://` address on any other host is refused: the server exits at start-up for a bad variable, and the S3 tools refuse a bad profile endpoint before sending anything. Addresses carrying a user name or password are refused too. The sign-in token goes only to the address in `XNS_RELAYER_URL`, and the server never follows a redirect on a request that carries it.
 
