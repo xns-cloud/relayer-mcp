@@ -94,7 +94,7 @@ function accountReport(data, consoleUrl) {
         created,
         summary,
         accounts: data.accounts.map(shapeAccount),
-        manage: `Billing, payment details and plan changes are in the XNS console: ${consoleUrl}`,
+        manage: `Billing and payment details are in the XNS console: ${consoleUrl}. To change plan, open a support ticket there.`,
     };
 }
 

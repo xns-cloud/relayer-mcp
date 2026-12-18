@@ -1,7 +1,7 @@
 {
   "name": "@xns-cloud/relayer-mcp-hosted",
   "mcpName": "tech.xns/relayer",
-  "version": "0.22.2",
+  "version": "0.22.3",
   "private": true,
   "description": "Runtime dependencies of the hosted connector image. Used only by Dockerfile.hosted; the npm package and the desktop extension do not read this file.",
   "license": "Apache-2.0",

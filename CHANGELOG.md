@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.3] — 2026-12-18
+
+### Changed
+
+- `set_up_xns_account` no longer says plan changes are made in the XNS console, which has no plan
+  switch. Its `manage` line now reads: billing and payment details are in the console, and a plan
+  change is a support ticket opened there.
+
 ## [0.22.2] — 2026-12-17
 
 ### Changed

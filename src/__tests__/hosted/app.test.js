@@ -244,7 +244,7 @@ describe('hosted app', () => {
         expect(report.account.created).toBe(true);
         expect(report.account.summary).toMatch(/^A new XNS storage account was created/);
         expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
-        expect(report.account.manage).toContain('https://console.example.test');
+        expect(report.account.manage).toBe('Billing and payment details are in the XNS console: https://console.example.test. To change plan, open a support ticket there.');
         expect(report.messages).toEqual([]);
         expect(report.plans.map((plan) => plan.id)).toEqual(['twelve', 'six']);
         expect(report.plans.map((plan) => plan.name)).toEqual(['XNS Flow', 'XNS Hold']);
