@@ -45,6 +45,11 @@ describe('index.js wiring of the configured Relayer', () => {
         expect(received[name].s3Endpoint).toBe('https://s3.example.com');
     });
 
+    test('verify_storage learns whether XNS_RELAYER_URL was set', () => {
+        expect(received.verifyStorage.relayerUrlSet).toBe(true);
+        expect(loadIndexWith({}).verifyStorage.relayerUrlSet).toBe(false);
+    });
+
     test('with nothing configured the Relayer UI is localhost:8888 and redirects are still off', () => {
         const defaults = loadIndexWith({});
         expect(defaults.getHostTags).toMatchObject({ relayerUiBase: 'http://localhost:8888', maxRedirects: 0 });

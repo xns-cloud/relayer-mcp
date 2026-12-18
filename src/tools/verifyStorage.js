@@ -44,12 +44,14 @@ module.exports = function registerVerifyStorage(server, options = {}) {
     // The Relayer this server is set up for (XNS_RELAYER_URL through index.js), else localhost.
     const serverOwnedBase = (options.relayerUiBase || DEFAULT_RELAYER_URL).replace(/\/+$/, '');
 
-    // XNS_S3_ENDPOINT when set; else port 9000 on a configured Relayer's host, the same
+    // XNS_S3_ENDPOINT when set; else port 9000 on the XNS_RELAYER_URL host when that is set
+    // (even to the default address), the same
     // derivation setup_cli_credentials uses; else undefined (Docker host auto-detection).
     // DECISION: a configured Relayer wins over Docker detection; Docker only describes this machine.
     function configuredS3Endpoint() {
         if (options.s3Endpoint) return options.s3Endpoint.replace(/\/+$/, '');
-        if (serverOwnedBase === DEFAULT_RELAYER_URL) return undefined;
+        const relayerUrlSet = options.relayerUrlSet ?? serverOwnedBase !== DEFAULT_RELAYER_URL;
+        if (!relayerUrlSet) return undefined;
         const url = new URL(serverOwnedBase);
         url.port = '9000';
         url.username = '';

@@ -50,7 +50,9 @@ require('./tools/startClaim')(server, relayerUiOptions);
 require('./tools/checkClaimStatus')(server, relayerUiOptions);
 require('./tools/getHostTags')(server, relayerUiOptions);
 require('./tools/configureVpd')(server, relayerUiOptions);
-require('./tools/verifyStorage')(server, { ...relayerUiOptions, s3Endpoint: relayerConfig.s3Endpoint });
+require('./tools/verifyStorage')(server, {
+    ...relayerUiOptions, s3Endpoint: relayerConfig.s3Endpoint, relayerUrlSet: relayerConfig.relayerUrlSet,
+});
 require('./tools/setupCliCredentials')(server, { ...relayerUiOptions, s3Endpoint: relayerConfig.s3Endpoint });
 require('./tools/describeSettings')(server, relayerUiOptions);
 require('./tools/updateSettings')(server, relayerUiOptions);

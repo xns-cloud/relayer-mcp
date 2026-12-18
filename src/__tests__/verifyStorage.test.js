@@ -1025,6 +1025,34 @@ describe('verify_storage', () => {
         expect(s3Cfg.endpoint).toBe('https://s3.example.com');
     });
 
+    test('XNS_RELAYER_URL set to the default address still wins over a remote Docker host', async () => {
+        const handler = registerWithOptions({
+            httpClient: createMintingHttpMock(),
+            createS3Client: () => createPassingS3Mock(),
+            relayerUiBase: 'http://localhost:8888',
+            relayerUrlSet: true,
+            dockerUtil: { getDockerHost: jest.fn().mockResolvedValue({ remote: true, host: '10.0.0.9', endpoint: 'tcp://10.0.0.9:2376' }) },
+        });
+
+        const result = await handler({ muse_token: 'jwt' });
+
+        expect(JSON.parse(result.content[0].text).endpoint).toBe('http://localhost:9000');
+    });
+
+    test('with XNS_RELAYER_URL unset a remote Docker host is still detected', async () => {
+        const handler = registerWithOptions({
+            httpClient: createMintingHttpMock(),
+            createS3Client: () => createPassingS3Mock(),
+            relayerUiBase: 'http://localhost:8888',
+            relayerUrlSet: false,
+            dockerUtil: { getDockerHost: jest.fn().mockResolvedValue({ remote: true, host: '10.0.0.9', endpoint: 'tcp://10.0.0.9:2376' }) },
+        });
+
+        const result = await handler({ muse_token: 'jwt' });
+
+        expect(JSON.parse(result.content[0].text).endpoint).toBe('http://10.0.0.9:9000');
+    });
+
     test('a configured Relayer with no S3 endpoint verifies against that host on port 9000', async () => {
         const s3 = createPassingS3Mock();
         const httpMock = createMintingHttpMock();

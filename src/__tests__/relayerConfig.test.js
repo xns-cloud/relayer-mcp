@@ -11,21 +11,21 @@ const { validateConfiguredRelayerUrl, validateHostAllowlist, NO_REDIRECT_TOKEN_C
 
 describe('resolveRelayerConfig', () => {
     test('defaults to localhost with no endpoint set', () => {
-        expect(resolveRelayerConfig({})).toEqual({ relayerUiBase: 'http://localhost:8888', s3Endpoint: undefined });
+        expect(resolveRelayerConfig({})).toEqual({ relayerUiBase: 'http://localhost:8888', relayerUrlSet: false, s3Endpoint: undefined });
     });
 
     test('blank values count as unset', () => {
-        expect(resolveRelayerConfig({ XNS_RELAYER_URL: '  ', XNS_S3_ENDPOINT: '' })).toEqual({ relayerUiBase: 'http://localhost:8888', s3Endpoint: undefined });
+        expect(resolveRelayerConfig({ XNS_RELAYER_URL: '  ', XNS_S3_ENDPOINT: '' })).toEqual({ relayerUiBase: 'http://localhost:8888', relayerUrlSet: false, s3Endpoint: undefined });
     });
 
     test('an unfilled desktop-extension placeholder counts as unset', () => {
         expect(resolveRelayerConfig({ XNS_RELAYER_URL: '${user_config.xns_relayer_url}', XNS_S3_ENDPOINT: '${user_config.xns_s3_endpoint}' }))
-            .toEqual({ relayerUiBase: 'http://localhost:8888', s3Endpoint: undefined });
+            .toEqual({ relayerUiBase: 'http://localhost:8888', relayerUrlSet: false, s3Endpoint: undefined });
     });
 
     test('takes an https cloud Relayer and trims trailing slashes', () => {
         expect(resolveRelayerConfig({ XNS_RELAYER_URL: 'https://relayer.example.com/', XNS_S3_ENDPOINT: 'https://s3.example.com:9443//' }))
-            .toEqual({ relayerUiBase: 'https://relayer.example.com', s3Endpoint: 'https://s3.example.com:9443' });
+            .toEqual({ relayerUiBase: 'https://relayer.example.com', relayerUrlSet: true, s3Endpoint: 'https://s3.example.com:9443' });
     });
 
     test('takes a plain-http private-network Relayer', () => {
