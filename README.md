@@ -134,7 +134,7 @@ No separate install step required — npx fetches the package on demand.
 | 7 | `check_claim_status` | Poll claim state (STATE_1 / STATE_2 / STATE_3). |
 | 8 | `get_host_tags` | Retrieve available host tags for VPD configuration, plus the currently applied data/parity selection (read-back with an `is_default` flag). |
 | 9 | `configure_vpd` | Set data/parity host selection via CEL expressions. `dry_run: true` previews the matched host counts without applying (requires a Relayer build with the HostIO evaluate endpoint; older builds report `preview_supported: false`). |
-| 10 | `verify_storage` | Round-trip S3 test (create bucket, put object, get object) against the S3 gateway. Provisions a temporary scoped IAM credential automatically from your OIDC session — no manual key management needed. The tool attempts to remove test data and the throwaway credential after the test; a `cleanup_warning` is reported if any resource could not be removed. `relayer_ui_url` must point at a loopback or private-network host. |
+| 10 | `verify_storage` | Round-trip S3 test (create bucket, put object, get object) against the S3 gateway. Provisions a temporary scoped IAM credential automatically from your OIDC session — no manual key management needed. The tool attempts to remove test data and the throwaway credential after the test; a `cleanup_warning` is reported if any resource could not be removed. It tests the Relayer in `XNS_RELAYER_URL` by default; a `relayer_ui_url` you pass must point at a loopback or private-network host. |
 | 11 | `setup_cli_credentials` | Provision S3 IAM credentials and save them in `~/.xns/credentials` for the XNS CLI. The Relayer user it makes, `xns-cli`, can read, write and delete in every bucket. Takes an optional `ui_port` that replaces the port of the configured Relayer URL (default `http://localhost:8888`), and `s3_port` (default 9000) for the saved S3 endpoint unless `XNS_S3_ENDPOINT` is set; the host is always the configured one. Profiles in the file that hold keys are kept: the new keys go in `default` if it is absent or holds none (a `default` without keys is replaced), otherwise in a new profile that the reply names. |
 | 12 | `describe_settings` | List the adjustable settings — worker/concurrency tuning, backup schedule, cost center (CCID) — with current values, defaults, and guidance. The MCP deliberately exposes only this curated set, never the full advanced catalog. |
 | 13 | `update_settings` | Apply a map of setting changes (whitelist-enforced). Returns `require_restart`. **Requires relayer-ui >= 3.43.3** — older servers can clobber the database password on config round-trips. |
@@ -179,12 +179,12 @@ By default the tools expect a Relayer on this machine. To use one on a cloud ser
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `XNS_RELAYER_URL` | Relayer UI base URL, used by tools 6-9 and 11-15 | `http://localhost:8888` |
-| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23 and the endpoint `setup_cli_credentials` saves | the profile's `endpoint`, else `http://localhost:9000` |
+| `XNS_RELAYER_URL` | Relayer UI base URL, used by tools 6-15 | `http://localhost:8888` |
+| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23, the endpoint `setup_cli_credentials` saves and the one `verify_storage` tests | the profile's `endpoint`, else `http://localhost:9000` |
 
 Both must be `https://` unless the host is `localhost`, a loopback address, a private-network address (`10/8`, `172.16/12`, `192.168/16`) or a `*.local` name. A plain `http://` address on any other host is refused: the server exits at start-up for a bad variable, and the S3 tools refuse a bad profile endpoint before sending anything. Addresses carrying a user name or password are refused too. The sign-in token goes only to the address in `XNS_RELAYER_URL`, and the server never follows a redirect on a request that carries it.
 
-`install_relayer`, `check_relayer_health`, `check_prerequisites` and `verify_storage` still work on the Relayer's Docker host and do not use these variables; `verify_storage` accepts only a loopback or private-network Relayer.
+`install_relayer`, `check_relayer_health` and `check_prerequisites` still work on the Relayer's Docker host and do not use these variables. `verify_storage` uses them when they are set: with `XNS_RELAYER_URL` set and `XNS_S3_ENDPOINT` unset, it tests port 9000 on the `XNS_RELAYER_URL` host. With neither set it uses the Docker host. An address passed in its `relayer_ui_url` must be loopback, private-network or `.local`.
 
 ## Fresh installs vs. existing deployments
 

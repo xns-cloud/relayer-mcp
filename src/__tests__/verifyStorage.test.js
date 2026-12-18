@@ -997,6 +997,47 @@ describe('verify_storage', () => {
         expect(mintCall[0]).toContain('http://192.168.1.50:8888');
     });
 
+    test('with no relayer_ui_url the session goes to the configured Relayer, not localhost', async () => {
+        const s3 = createPassingS3Mock();
+        const httpMock = createMintingHttpMock();
+        let s3Cfg;
+        const handler = registerWithOptions({
+            httpClient: httpMock,
+            createS3Client: (cfg) => { s3Cfg = cfg; return s3; },
+            relayerUiBase: 'https://relayer.example.com',
+            s3Endpoint: 'https://s3.example.com',
+            _tokenStateModule: (() => {
+                let state = { access_token: 'session-jwt', refresh_token: 'r', expires_at: Date.now() + 600000 };
+                return { get: () => state, set: (s) => { state = s; }, clear: () => { state = null; } };
+            })(),
+            acquireToken: jest.fn(),
+        });
+
+        const result = await handler({});
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(true);
+        for (const [url] of httpMock.post.mock.calls) expect(url.startsWith('https://relayer.example.com/')).toBe(true);
+        expect(parsed.endpoint).toBe('https://s3.example.com');
+        expect(s3Cfg.endpoint).toBe('https://s3.example.com');
+    });
+
+    test('a configured Relayer with no S3 endpoint verifies against that host on port 9000', async () => {
+        const s3 = createPassingS3Mock();
+        const httpMock = createMintingHttpMock();
+        const handler = registerWithOptions({
+            httpClient: httpMock,
+            createS3Client: () => s3,
+            relayerUiBase: 'https://relayer.example.com',
+        });
+
+        const result = await handler({ muse_token: 'jwt' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(true);
+        expect(parsed.endpoint).toBe('https://relayer.example.com:9000');
+    });
+
     test('CR MR29: explicit muse_token still works against a custom (allowlisted) relayer_ui_url', async () => {
         const s3 = createPassingS3Mock();
         const httpMock = createMintingHttpMock();

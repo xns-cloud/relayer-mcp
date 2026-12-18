@@ -8,6 +8,15 @@
   switch. Its `manage` line now reads: billing and payment details are in the console, and a plan
   change is a support ticket opened there.
 
+### Fixed
+
+- `verify_storage` now checks the Relayer this server is set up for. It used to ignore
+  `XNS_RELAYER_URL` and `XNS_S3_ENDPOINT`, so with a Relayer on another machine it sent the
+  sign-in to `http://localhost:8888` and tested storage on this machine. With no arguments it
+  now uses `XNS_RELAYER_URL` (else `http://localhost:8888`) and `XNS_S3_ENDPOINT` (else port
+  9000 on the `XNS_RELAYER_URL` host when that is set, else the Docker host as before). An
+  address the caller passes in `relayer_ui_url` must still be loopback, private or `.local`.
+
 ## [0.22.2] — 2026-12-17
 
 ### Changed
