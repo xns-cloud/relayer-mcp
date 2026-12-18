@@ -5,6 +5,7 @@ const { createS3Client } = require('../lib/s3Client');
 const { createDockerUtil } = require('../lib/dockerUtil');
 const { createHttpClient } = require('../lib/httpClient');
 const { createTokenManager } = require('../lib/ensureToken');
+const { DEFAULT_RELAYER_URL } = require('../lib/relayerConfig');
 
 /**
  * Tool 10: verify_storage
@@ -20,7 +21,7 @@ const { createTokenManager } = require('../lib/ensureToken');
 
 // Host allowlist + no-redirect policy now live in lib/hostAllowlist.js so every
 // token-bearing tool shares one definition (MR !33).
-const { validateHostAllowlist, NO_REDIRECT_TOKEN_CONFIG } = require('../lib/hostAllowlist');
+const { validateHostAllowlist, validateConfiguredRelayerUrl, NO_REDIRECT_TOKEN_CONFIG } = require('../lib/hostAllowlist');
 
 /**
  * An error whose message is authored by this tool (no caught provider text)
@@ -40,18 +41,37 @@ module.exports = function registerVerifyStorage(server, options = {}) {
     const docker = options.dockerUtil || createDockerUtil(options);
     const http = options.httpClient || createHttpClient(options);
     const tokenMgr = createTokenManager(options);
+    // The Relayer this server is set up for (XNS_RELAYER_URL through index.js), else localhost.
+    const serverOwnedBase = (options.relayerUiBase || DEFAULT_RELAYER_URL).replace(/\/+$/, '');
+
+    // XNS_S3_ENDPOINT when set; else port 9000 on the XNS_RELAYER_URL host when that is set
+    // (even to the default address), the same
+    // derivation setup_cli_credentials uses; else undefined (Docker host auto-detection).
+    // DECISION: a configured Relayer wins over Docker detection; Docker only describes this machine.
+    function configuredS3Endpoint() {
+        if (options.s3Endpoint) return options.s3Endpoint.replace(/\/+$/, '');
+        const relayerUrlSet = options.relayerUrlSet ?? serverOwnedBase !== DEFAULT_RELAYER_URL;
+        if (!relayerUrlSet) return undefined;
+        const url = new URL(serverOwnedBase);
+        url.port = '9000';
+        url.username = '';
+        url.password = '';
+        url.search = '';
+        url.hash = '';
+        return url.toString().replace(/\/$/, '');
+    }
 
     server.registerTool(
         'verify_storage',
         {
             title: 'Verify storage',
-            description: 'Verify the S3-compatible storage gateway is working by performing a round-trip test: create a test bucket, upload a small object, download it, and compare. Provisions a temporary scoped IAM credential automatically using your OIDC session — no manual key management needed. The throwaway credential and test data are removed after the test, pass or fail. By default targets port 9000 on the machine the Docker daemon runs on (auto-detected from the Docker context); pass endpoint to override.',
+            description: 'Verify the S3-compatible storage gateway is working by performing a round-trip test: create a test bucket, upload a small object, download it, and compare. Provisions a temporary scoped IAM credential automatically using your OIDC session — no manual key management needed. The throwaway credential and test data are removed after the test, pass or fail. By default targets the Relayer this server is set up for (XNS_RELAYER_URL and XNS_S3_ENDPOINT); with neither set, port 9000 on the machine the Docker daemon runs on (auto-detected from the Docker context). Pass endpoint to override.',
             inputSchema: {
                 muse_token: z.string().trim().min(1).optional().describe('Optional Keycloak/Muse token override. Usually omitted — without it (and without access keys) the tool reuses the sign-in session from get_host_tags/configure_vpd, or starts a browser sign-in if there is none.'),
                 access_key_id: z.string().optional().describe('S3 access key ID — when provided with secret_access_key, skips automatic credential provisioning'),
                 secret_access_key: z.string().optional().describe('S3 secret access key — when provided with access_key_id, skips automatic credential provisioning'),
-                relayer_ui_url: z.string().trim().url().optional().default('http://localhost:8888').describe('Relayer UI base URL (default: http://localhost:8888)'),
-                endpoint: z.string().trim().url().optional().describe('S3 endpoint URL. Default: http://{docker-host}:9000. Pass an explicit IP (e.g. http://192.168.1.100:9000) when auto-detection cannot reach the host.'),
+                relayer_ui_url: z.string().trim().url().optional().describe('Relayer UI base URL. Default: the Relayer this server is set up for (XNS_RELAYER_URL, else http://localhost:8888).'),
+                endpoint: z.string().trim().url().optional().describe('S3 endpoint URL. Default: XNS_S3_ENDPOINT if set; else port 9000 on the XNS_RELAYER_URL host if that is set; else http://{docker-host}:9000. Pass an explicit IP (e.g. http://192.168.1.100:9000) when auto-detection cannot reach the host.'),
             },
             annotations: {
                 readOnlyHint: false,
@@ -59,7 +79,7 @@ module.exports = function registerVerifyStorage(server, options = {}) {
                 openWorldHint: true,
             },
         },
-        async ({ muse_token, access_key_id, secret_access_key, relayer_ui_url = 'http://localhost:8888', endpoint }) => {
+        async ({ muse_token, access_key_id, secret_access_key, relayer_ui_url = serverOwnedBase, endpoint }) => {
             const runTs = Date.now();
             const testBucket = `mcp-verify-${runTs}`;
             const testKey = 'verify-test.txt';
@@ -84,11 +104,20 @@ module.exports = function registerVerifyStorage(server, options = {}) {
             const baseUrl = relayer_ui_url.replace(/\/+$/, '');
 
             try {
-                const hostCheck = validateHostAllowlist(baseUrl, { allowContainerHost: true });
+                // The configured Relayer passed the startup check (a public host must be https);
+                // an address the caller picks must be loopback, private or .local.
+                const hostCheck = baseUrl === serverOwnedBase
+                    ? validateConfiguredRelayerUrl(baseUrl)
+                    : validateHostAllowlist(baseUrl, { allowContainerHost: true });
                 if (!hostCheck.allowed) {
                     throw safeError(`relayer_ui_url rejected: ${hostCheck.reason}`);
                 }
 
+                // The configured S3 endpoint belongs to the configured Relayer: a caller-chosen
+                // relayer_ui_url mints keys on another Relayer, so it keeps Docker detection.
+                if (!endpoint && baseUrl === serverOwnedBase) {
+                    endpoint = configuredS3Endpoint();
+                }
                 if (!endpoint) {
                     const { host } = await docker.getDockerHost();
                     endpoint = `http://${host}:9000`;
@@ -107,7 +136,6 @@ module.exports = function registerVerifyStorage(server, options = {}) {
                         // The session token is server-held — never forward it to a
                         // caller-selected origin. The fallback only targets the
                         // server-owned base, matching restart_service/manage_backups.
-                        const serverOwnedBase = (options.relayerUiBase || 'http://localhost:8888').replace(/\/+$/, '');
                         if (baseUrl !== serverOwnedBase) {
                             throw safeError('The OIDC session fallback only targets the server-configured Relayer UI base (default http://localhost:8888). Pass muse_token or access_key_id/secret_access_key explicitly when targeting a custom relayer_ui_url.');
                         }

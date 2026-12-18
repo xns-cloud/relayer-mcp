@@ -22,9 +22,10 @@ function envValue(value) {
  * sent to an address the check refused.
  *
  * @param {object} [env] - Environment (default process.env)
- * @returns {{ relayerUiBase: string, s3Endpoint: string|undefined }}
+ * @returns {{ relayerUiBase: string, relayerUrlSet: boolean, s3Endpoint: string|undefined }}
  */
 function resolveRelayerConfig(env = process.env) {
+    const relayerUrlSet = envValue(env.XNS_RELAYER_URL) !== '';
     const relayerUiBase = envValue(env.XNS_RELAYER_URL).replace(/\/+$/, '') || DEFAULT_RELAYER_URL;
     const s3Endpoint = envValue(env.XNS_S3_ENDPOINT).replace(/\/+$/, '') || undefined;
 
@@ -36,7 +37,7 @@ function resolveRelayerConfig(env = process.env) {
             throw new Error(`${name} rejected: ${verdict.reason}`);
         }
     }
-    return { relayerUiBase, s3Endpoint };
+    return { relayerUiBase, relayerUrlSet, s3Endpoint };
 }
 
 module.exports = { resolveRelayerConfig, envValue, DEFAULT_RELAYER_URL, DEFAULT_S3_ENDPOINT };

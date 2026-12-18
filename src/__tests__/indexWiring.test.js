@@ -7,7 +7,7 @@
 
 const RELAYER_UI_TOOLS = [
     'startClaim', 'checkClaimStatus', 'getHostTags', 'configureVpd', 'describeSettings',
-    'updateSettings', 'restartService', 'manageBackups', 'setupCliCredentials',
+    'updateSettings', 'restartService', 'manageBackups', 'setupCliCredentials', 'verifyStorage',
 ];
 const S3_TOOLS = ['listBuckets', 'listObjects', 'headObject', 'getObject', 'presignUrl', 'createBucket', 'putObject', 'deleteObject'];
 
@@ -37,12 +37,17 @@ describe('index.js wiring of the configured Relayer', () => {
         expect(received[name]).toMatchObject({ relayerUiBase: 'https://relayer.example.com', maxRedirects: 0 });
     });
 
-    test('setup_cli_credentials also gets the configured S3 endpoint', () => {
-        expect(received.setupCliCredentials.s3Endpoint).toBe('https://s3.example.com');
+    test.each(['setupCliCredentials', 'verifyStorage'])('%s also gets the configured S3 endpoint', (name) => {
+        expect(received[name].s3Endpoint).toBe('https://s3.example.com');
     });
 
     test.each(S3_TOOLS)('%s gets the configured S3 endpoint', (name) => {
         expect(received[name].s3Endpoint).toBe('https://s3.example.com');
+    });
+
+    test('verify_storage learns whether XNS_RELAYER_URL was set', () => {
+        expect(received.verifyStorage.relayerUrlSet).toBe(true);
+        expect(loadIndexWith({}).verifyStorage.relayerUrlSet).toBe(false);
     });
 
     test('with nothing configured the Relayer UI is localhost:8888 and redirects are still off', () => {
