@@ -180,11 +180,11 @@ By default the tools expect a Relayer on this machine. To use one on a cloud ser
 | Variable | Meaning | Default |
 |---|---|---|
 | `XNS_RELAYER_URL` | Relayer UI base URL, used by tools 6-15 | `http://localhost:8888` |
-| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23, the endpoint `setup_cli_credentials` saves and the one `verify_storage` tests | tools 16-23: the profile's `endpoint`, else `http://localhost:9000`; `verify_storage`: see below, and not used when the caller passes its own `relayer_ui_url` |
+| `XNS_S3_ENDPOINT` | S3 endpoint for tools 16-23, the endpoint `setup_cli_credentials` saves and the one `verify_storage` tests | tools 16-23: the profile's `endpoint`, else `http://localhost:9000`; `verify_storage`: see below, and not used when the caller passes a different `relayer_ui_url` |
 
 Both must be `https://` unless the host is `localhost`, a loopback address, a private-network address (`10/8`, `172.16/12`, `192.168/16`) or a `*.local` name. A plain `http://` address on any other host is refused: the server exits at start-up for a bad variable, and the S3 tools refuse a bad profile endpoint before sending anything. Addresses carrying a user name or password are refused too. The sign-in token goes only to the address in `XNS_RELAYER_URL`, and the server never follows a redirect on a request that carries it.
 
-`install_relayer`, `check_relayer_health` and `check_prerequisites` still work on the Relayer's Docker host and do not use these variables. `verify_storage` uses them when they are set: with `XNS_RELAYER_URL` set and `XNS_S3_ENDPOINT` unset, it tests port 9000 on the `XNS_RELAYER_URL` host. With neither set it uses the Docker host. An address passed in its `relayer_ui_url` must be loopback, private-network or `.local`; with one, it ignores both variables and tests the Docker host, so pass `endpoint` too when that is not the Relayer's S3 gateway.
+`install_relayer`, `check_relayer_health` and `check_prerequisites` still work on the Relayer's Docker host and do not use these variables. `verify_storage` uses them when they are set: with `XNS_RELAYER_URL` set and `XNS_S3_ENDPOINT` unset, it tests port 9000 on the `XNS_RELAYER_URL` host. With neither set it uses the Docker host. An address passed in its `relayer_ui_url` must be loopback, private-network or `.local`; when it differs from `XNS_RELAYER_URL`, the tool ignores both variables and tests the Docker host, so pass `endpoint` too when that is not the Relayer's S3 gateway.
 
 ## Fresh installs vs. existing deployments
 
