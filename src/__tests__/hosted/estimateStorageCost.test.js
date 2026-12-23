@@ -70,12 +70,13 @@ describe('announced price changes and the 1 TB comparison', () => {
         expect(r2('2026-12-31').announcedChange).toMatch(/January 1, 2027/);
     });
 
-    test('lists XNS Flow first, then the vendors that sell unlimited or metered downloads, cheapest first', () => {
+    test('lists XNS Flow first, then R2, Tigris and S3, cheapest first', () => {
         const before = comparison(data, '2026-12-31');
         expect(before.rows.map((row) => [row.name, row.price])).toEqual([
             ['XNS Flow', '$12.00'], ['Cloudflare R2', '$15.36'], ['Tigris', '$20.48'], ['Amazon S3 Standard', '$23.55'],
         ]);
         expect(before.rows[1].extra).toBe('plus request fees; $18.94 for new customers from January 1, 2027');
+        expect(before.rows[3].extra).toBe('plus request fees and up to $0.09 per GB downloaded');
         const after = comparison(data, '2027-01-01');
         expect(after.rows[1]).toMatchObject({ price: '$18.94', extra: 'plus request fees' });
     });

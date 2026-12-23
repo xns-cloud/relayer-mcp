@@ -72,12 +72,12 @@ function longDate(day) {
     return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
-// What a vendor charges on top of storage, for the vendors that sell downloads without a ceiling,
-// as XNS Flow does. The others return null and get no row: a ratio limit or a lower storage price
-// with metered downloads is not the same product.
+// What a vendor charges on top of storage, for the vendors that get a row beside XNS Flow. The others
+// return null: Wasabi limits downloads to what is stored, and Storj sells cheaper storage with every
+// download metered, so a storage price alone would not compare. estimate() covers all of them.
 function extraCharge(egress) {
     if (egress.model === 'free_uncapped') return 'plus request fees';
-    if (egress.model === 'tiered') return `plus up to ${money(egress.tiers_usd_per_gb[0].price)} per GB downloaded`;
+    if (egress.model === 'tiered') return `plus request fees and up to ${money(egress.tiers_usd_per_gb[0].price)} per GB downloaded`;
     return null;
 }
 

@@ -143,7 +143,7 @@ function buildSteps(location) {
                     'xns ls s3://my-bucket/',
                 ],
             },
-            address: 'http://localhost:9000 is the address on the Relayer\'s own machine. From anywhere else, use that machine\'s address or your https address.',
+            address: 'http://localhost:9000 is the address on the Relayer\'s own machine. From another machine, use http://<its address>:9000 or your https address.',
             otherApps: 'Any S3 tool works with the same address and keys: boto3, the AWS SDKs and CLI, and rclone.',
         },
     ];

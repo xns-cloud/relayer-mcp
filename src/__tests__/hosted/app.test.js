@@ -258,6 +258,11 @@ describe('hosted app', () => {
         expect(report.steps[0].link).toBe('https://xns.tech/demo');
         expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
         expect(report.steps[2].cli.firstCommands[0]).toMatch(/^xns auth login /);
+        expect(report.steps[2].cli.signIn).toContain('secret key');
+        expect(report.steps[2].address).toContain(':9000');
+        expect(report.steps[2].cli.install.map((set) => set.commands[0].match(/release\/(.+)$/)[1])).toEqual([
+            'linux-amd64/xns', 'linux-arm64/xns', 'darwin-arm64/xns', 'darwin-amd64/xns', 'windows-amd64/xns.exe',
+        ]);
     });
 
     test('set_up_xns_account leaves an existing account as it is and says so', async () => {

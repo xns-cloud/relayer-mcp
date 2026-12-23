@@ -155,7 +155,11 @@
     const pre = el('pre', { text: text });
     const button = el('button', { class: 'quiet', text: 'Copy', onclick: function () {
       copyText(text, pre).then(function (copied) {
-        button.textContent = copied ? 'Copied' : 'Selected';
+        if (!copied) {
+          showNote(pre, 'The text is selected. Press Ctrl+C, or Cmd+C on a Mac, to copy it.');
+          return;
+        }
+        button.textContent = 'Copied';
         setTimeout(function () { button.textContent = 'Copy'; }, 2000);
       });
     } });

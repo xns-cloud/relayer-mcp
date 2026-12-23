@@ -2,9 +2,9 @@
   "name": "Competitor list pricing, as read from each vendor's own pricing page",
   "url": "https://xns.tech/competitors.json",
   "canonical_url": "https://xns.tech/competitors.json",
-  "version": "2026.12.2",
-  "updated_at": "2026-12-11",
-  "valid_through": "2026-12-31",
+  "version": "2026.12.3",
+  "updated_at": "2026-12-22",
+  "valid_through": "2027-01-31",
   "purpose": "One source for every competitor figure the site quotes. Page copy and the cost calculator read this file instead of hardcoding rates. Before 2026-09-07 the same rates were written into five pages by hand and two of them had already drifted.",
   "revalidate": "These are other companies' prices and they change without telling us. Anything read after valid_through must be re-checked against the source_url before it is published.",
   "conventions": {
@@ -31,7 +31,7 @@
         ],
         "note": "No ceiling. The bill scales with the size of your worst day."
       },
-      "retrieved": "2026-12-11",
+      "retrieved": "2026-12-22",
       "source_url": "https://aws.amazon.com/s3/pricing/"
     },
     {
@@ -78,7 +78,7 @@
         "note": "$7.00 per TB out, posted openly. No ceiling, but no tier table either."
       },
       "effective": "2026-07-01",
-      "retrieved": "2026-12-11",
+      "retrieved": "2026-12-22",
       "source_url": "https://www.storj.io/pricing"
     },
     {
