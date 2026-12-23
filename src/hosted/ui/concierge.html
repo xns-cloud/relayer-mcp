@@ -323,6 +323,9 @@
     ]);
   }
 
+  // Counts presses of "Show me the steps", so an answer that arrives late is dropped.
+  let stepsAsked = 0;
+
   function relayerCards(step, offerSetup) {
     return list(step.options).map(function (option) {
       const where = str(option.where).replace(/\.$/, '');
@@ -336,8 +339,9 @@
         el('div', { class: 'actions' }, [
           offerSetup ? chatButton('Have Claude set it up', 'Set up my XNS Relayer on ' + place + ' for me.') : null,
           stepButton('Show me the steps', function () {
+            const asked = ++stepsAsked;
             return callTool('get_relayer_setup_bundle', { target: option.setupTarget }).then(function (result) {
-              showRelayerSteps(where, result.structuredContent || {});
+              if (asked === stepsAsked) showRelayerSteps(where, result.structuredContent || {});
             });
           }, offerSetup ? 'quiet' : ''),
         ]),
@@ -351,7 +355,7 @@
     if (!panel) return;
     const body = bundle.userData
       ? [
-        el('p', { text: 'Create an Ubuntu 24.04 server at your cloud provider and paste this into its user-data field (some call it "cloud-init" or "startup script").' }),
+        el('p', { text: 'Create an Ubuntu 24.04 server at your cloud provider and paste this into its user-data field (some call it "cloud-init").' }),
         el('p', { class: 'muted', text: str(bundle.before) }),
         codeBlock(str(bundle.userData)),
       ]

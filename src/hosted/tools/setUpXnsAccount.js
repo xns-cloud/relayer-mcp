@@ -5,6 +5,7 @@ const { AccountServiceError } = require('../consoleClient');
 const { jsonResult, failureResult, ACCOUNT_SETUP } = require('./results');
 const { shapeAccount, UNEXPECTED_ANSWER } = require('./accountShape');
 const { loadData } = require('./estimateStorageCost');
+const { chained } = require('./getRelayerSetupBundle');
 const { PAGE_META } = require('../concierge');
 
 const TOOL_NAME = 'set_up_xns_account';
@@ -32,7 +33,7 @@ const RELAYER_OPTIONS = [
     {
         id: 'new_cloud_server',
         where: 'A new cloud server.',
-        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it.',
+        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it. Add a domain you own for an https address.',
         fits: 'Agents and pipelines that run in the cloud and need an https S3 address.',
         setupTarget: 'cloud',
     },
@@ -41,11 +42,11 @@ const RELAYER_OPTIONS = [
 function unixCli(system, platform) {
     return {
         system,
-        commands: [
+        commands: chained([
             `curl -fL -o xns ${CLI_RELEASE_URL}/${platform}/xns`,
             'chmod +x xns',
             'sudo mkdir -p /usr/local/bin && sudo mv xns /usr/local/bin/xns',
-        ],
+        ]),
     };
 }
 
@@ -54,12 +55,13 @@ const CLI_INSTALL = [
     unixCli('Linux on ARM', 'linux-arm64'),
     unixCli('Mac with Apple silicon', 'darwin-arm64'),
     unixCli('Mac with Intel', 'darwin-amd64'),
-    { system: 'Windows (run it as .\\xns.exe from this folder)', commands: [`curl.exe -fL -o xns.exe ${CLI_RELEASE_URL}/windows-amd64/xns.exe`] },
+    // Windows keeps this folder on every user's PATH, so xns runs from anywhere.
+    { system: 'Windows (PowerShell)', commands: [`curl.exe -fL -o "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" ${CLI_RELEASE_URL}/windows-amd64/xns.exe`] },
 ];
 
 // Every new account that starts on XNS Hold gets this (xns.tech/tos section 11.1, and the console's
 // sign-up promotion). It is not in pricing.json, so it is said here.
-const HOLD_START = 'Start with 100 GB free, no card needed';
+const HOLD_START = 'New accounts start with 100 GB free, no card needed';
 
 // Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
 // the two tools cannot disagree.

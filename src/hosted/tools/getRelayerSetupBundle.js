@@ -18,63 +18,76 @@ const QUICKSTART_COMPOSE_URL = 'https://raw.githubusercontent.com/xns-cloud/rela
 const INSTALL_SCRIPT_URL = 'https://releases.xns.tech/relayer/install.sh';
 const DOCKER_URL = 'https://docs.docker.com/get-started/get-docker/';
 
+// Reaches a server's dashboard and S3 port over SSH, so neither has to be open to the internet.
+const TUNNEL = 'ssh -L 8888:localhost:8888 -L 9000:localhost:9000 <user>@<server address>';
+
 // The S3 port answers only once the Relayer is claimed, so the claim comes before the address.
 const LOCAL_NEXT_STEPS = [
-    'Open http://localhost:8888 (on a server, use its address in place of localhost), sign in with your XNS account and claim the Relayer.',
+    'Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), sign in with your XNS account and claim the Relayer.',
+    `For a server with a public address, keep ports 8888 and 9000 closed in its firewall. Run ${TUNNEL} on your computer, leave it running and open http://localhost:8888 there.`,
     'Your S3 address is then http://localhost:9000 on that machine, and http://<its address>:9000 from others on your network. Create an access key in the dashboard and connect your tools.',
     'For https, use the dashboard\'s Certificates page. The https address is on port 9443.',
 ];
 
 const CLOUD_NEXT_STEPS = [
-    'In your provider\'s firewall, allow ports 22 and 8888 from your own address. Allow ports 80 and 443 if you set a domain, or port 9443 if you did not.',
-    'Give the server a few minutes to install, then open http://<server address>:8888, sign in with your XNS account and claim the Relayer.',
-    'With a domain, your S3 address is https://<your domain>. Without one, turn on https on the dashboard\'s Certificates page, and it is https://<server address>:9443.',
+    'In your provider\'s firewall, open port 22 to your own address, and ports 80 and 443 to everyone if you set a domain. Keep the other ports closed.',
+    'If you set a domain, add a DNS A record that points it to the server\'s address.',
+    `Give the server a few minutes to install. Then run ${TUNNEL} on your computer, leave it running and open http://localhost:8888. Sign in with your XNS account and claim the Relayer.`,
+    'With a domain, your S3 address is https://<your domain>. Without one, it is http://localhost:9000, on the server itself and on your computer while that SSH connection is open.',
+    'To add https later, set up a domain you own on the dashboard\'s Certificates page and open port 9443. The address is then https://<your domain>:9443.',
     'Create an access key in the dashboard and connect your tools.',
 ];
 
-const CLOUD_BEFORE = 'Want an https S3 address from the start? Replace __RELAYER_DOMAIN__ in the text with a domain that points to the new server. Otherwise paste it as it is.';
+const CLOUD_BEFORE = 'Want an https S3 address from the start? Replace __RELAYER_DOMAIN__ in the text with a domain you own, in lower case and without https://, for example s3.example.com. Otherwise paste the text as it is.';
 
-// One entry per kind of machine. Every line of commands runs as it stands, so a whole block can
-// be pasted at once; anything a person reads or clicks is in intro or link.
+// Bash and zsh read on after a trailing &&, so a pasted block stops at the first line that fails.
+function chained(commands) {
+    return commands.map((command, i) => (i < commands.length - 1 ? `${command} &&` : command));
+}
+
+// One entry per kind of machine. A whole block can be pasted at once; anything a person reads or
+// clicks is in intro or link.
 function localWays() {
     return [
         {
             system: 'Ubuntu 24.04 or Debian 12',
-            intro: 'One command. It installs Docker if it is missing, starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
-            commands: [`curl -fsSL ${INSTALL_SCRIPT_URL} | sh`],
+            intro: 'One command, run as your own user with sudo. Signed in as root? Switch to a user first: adduser xns && usermod -aG sudo xns && su - xns. The command installs Docker if it is missing, adds your user to the docker group (which can control the whole machine), starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
+            // Downloaded first: piped into sh, a failed download would look like a finished install.
+            commands: [`curl -fsSL -o install-xns.sh ${INSTALL_SCRIPT_URL} && sh install-xns.sh`],
         },
         {
             system: 'Mac',
             intro: 'Install Docker Desktop and start it, then paste this into Terminal.',
             link: { label: 'Get Docker', url: DOCKER_URL },
-            commands: [
+            commands: chained([
                 'mkdir -p ~/xns-relayer && cd ~/xns-relayer',
                 `curl -fsSL -o docker-compose.yml ${QUICKSTART_COMPOSE_URL}`,
                 'docker compose up -d',
-            ],
+            ]),
         },
         {
             system: 'Windows',
             intro: 'Install Docker Desktop and start it, then paste this into PowerShell.',
             link: { label: 'Get Docker', url: DOCKER_URL },
             commands: [
-                'mkdir $HOME\\xns-relayer',
+                'mkdir -Force $HOME\\xns-relayer',
                 'cd $HOME\\xns-relayer',
                 `curl.exe -fsSL -o docker-compose.yml ${QUICKSTART_COMPOSE_URL}`,
-                'docker compose up -d',
+                'if ($?) { docker compose up -d }',
             ],
         },
         {
             system: 'Other Linux',
-            intro: 'Install Docker and start it, then paste this into a terminal.',
+            intro: 'Install Docker, start it and add your user to the docker group (sudo usermod -aG docker $USER, then log out and back in). Then paste this into a terminal.',
             link: { label: 'Get Docker', url: DOCKER_URL },
-            commands: [
+            // A second paste keeps the .env, which is where people put their own settings.
+            commands: chained([
                 'mkdir -p ~/xns-relayer && cd ~/xns-relayer',
                 `curl -fsSL -o docker-compose.yml ${RELEASE_COMPOSE_URL}`,
-                `curl -fsSL -o .env ${RELEASE_ENV_URL}`,
+                `{ [ -f .env ] || curl -fsSL -o .env ${RELEASE_ENV_URL}; }`,
                 'chmod 600 .env',
                 'docker compose up -d',
-            ],
+            ]),
         },
     ];
 }
@@ -120,5 +133,6 @@ module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
     );
 };
 
+module.exports.chained = chained;
 module.exports.CLOUD_INIT_FILE = CLOUD_INIT_FILE;
 module.exports.loadCloudInit = loadCloudInit;

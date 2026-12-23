@@ -65,11 +65,13 @@ describe('hosted concierge', () => {
         for (const text of [on, off]) {
             expect(text).toContain('call welcome_to_xns first');
             expect(text).toContain('Never run a command on the person\'s computer without their yes.');
-            expect(text).toContain('the S3 address answers once it is claimed');
+            expect(text).toContain('the S3 address answers after that');
+            // Claude Code cuts server instructions at 2 KB, and the rules come last.
+            expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
         }
-        expect(on).toContain('offer to set the Relayer up for them');
+        expect(on).toContain('Offer to set the Relayer up for them');
         expect(on).toContain('run them only after they say yes');
-        expect(off).not.toContain('offer to set the Relayer up for them');
+        expect(off).not.toContain('Offer to set the Relayer up for them');
         expect(off).toContain('walk them through running them');
     });
 
@@ -90,9 +92,9 @@ describe('hosted concierge', () => {
         // Hosts that show no page still get the same facts as text.
         const text = result.content[0].text;
         expect(text).toContain('XNS Hold, $6.00 per TB per month');
-        expect(text).toContain('Start with 100 GB free, no card needed');
+        expect(text).toContain('New accounts start with 100 GB free, no card needed');
         // The price is in the first line, and the comparison leads with ours.
-        expect(text.split('\n')[0]).toContain('unlimited free downloads. $12 per TB');
+        expect(text.split('\n')[0]).toContain('unlimited free downloads. $12 per TB a month.');
         expect(welcome.comparison.rows[0]).toMatchObject({ name: 'XNS Flow', price: '$12.00', xns: true });
         expect(text).toContain('- XNS Flow: $12.00, unlimited downloads, no request fees');
         expect(text).toContain('https://xns.tech/demo');
@@ -165,11 +167,14 @@ describe('hosted concierge', () => {
         }
         const local = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } })).structuredContent;
         expect(local.ways.map((way) => way.system)).toEqual(['Ubuntu 24.04 or Debian 12', 'Mac', 'Windows', 'Other Linux']);
-        expect(local.ways[0].commands).toEqual(['curl -fsSL https://releases.xns.tech/relayer/install.sh | sh']);
+        expect(local.ways[0].commands).toEqual(['curl -fsSL -o install-xns.sh https://releases.xns.tech/relayer/install.sh && sh install-xns.sh']);
+        // What the installer refuses, and what it changes for the user, are said before it is run.
+        expect(local.ways[0].intro).toContain('Signed in as root?');
+        expect(local.ways[0].intro).toContain('docker group');
         for (const way of local.ways.slice(1)) {
-            expect(way.commands).toContain('docker compose up -d');
+            expect(way.commands.at(-1)).toContain('docker compose up -d');
             // A whole block is pasted at once, so every line has to be a command.
-            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|chmod|docker) /);
+            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|\{ \[ -f \.env|chmod|docker|if \(\$\?\) \{ docker) /);
         }
         // Docker Desktop can refuse the release file's host mounts, so it gets the quickstart file.
         for (const way of local.ways.filter((w) => ['Mac', 'Windows'].includes(w.system))) {
@@ -178,13 +183,19 @@ describe('hosted concierge', () => {
         }
         // The S3 address comes after the claim, because it answers only then.
         expect(local.nextSteps[0]).toMatch(/claim the Relayer\.$/);
-        expect(local.nextSteps[1]).toContain('http://localhost:9000');
+        expect(local.nextSteps[1]).toContain('keep ports 8888 and 9000 closed');
+        expect(local.nextSteps[2]).toContain('http://localhost:9000');
         const cloud = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } })).structuredContent;
         expect(cloud.userData).toMatch(/^#cloud-config/);
         expect(cloud.before).toContain('__RELAYER_DOMAIN__');
         expect(cloud.userData).toContain('__RELAYER_DOMAIN__');
-        expect(cloud.nextSteps[0]).toContain('port 9443');
-        expect(cloud.nextSteps[2]).toContain('https://<server address>:9443');
+        // A certificate is for a name, so https is never promised on a bare server address, and the
+        // dashboard is reached over SSH rather than plain http across the internet.
+        const steps = cloud.nextSteps.join(' ');
+        expect(steps).not.toMatch(/https?:\/\/<server address>/);
+        expect(steps).toContain('ssh -L 8888:localhost:8888');
+        expect(steps).toContain('DNS A record');
+        expect(steps).toContain('https://<your domain>:9443');
     });
 
     test('the get_started prompt asks for the welcome page', async () => {

@@ -9,7 +9,7 @@ All of this is in the hosted connector.
 - The welcome page and its text answer open with the price and what 1 TB costs for a month at
   Cloudflare R2, Tigris and Amazon S3. XNS Hold shows its 100 GB free start.
 - `get_relayer_setup_bundle` with target `local` returns one set of commands per system: the
-  one-line installer for Ubuntu 24.04 and Debian 12, and a block to paste for Mac, Windows and
+  one-command installer for Ubuntu 24.04 and Debian 12, and a block to paste for Mac, Windows and
   other Linux. Mac and Windows use the quickstart compose file, which mounts nothing from the host.
   They are in `ways`, which replaces `steps`.
 - Commands on the page have a Copy button, and the page shows how to install the `xns`
@@ -26,7 +26,10 @@ All of this is in the hosted connector.
 
 - The setup steps no longer say the S3 address answers as soon as the containers start. It answers
   once the Relayer is claimed.
-- The cloud steps name port 9443, where https is served when no domain is set.
+- The cloud steps reach the dashboard over SSH, say what works without a domain and when to add the
+  DNS record, and no longer promise https on a bare server address.
+- Pasted setup commands stop at the first one that fails, and pasting the Linux block again keeps
+  the `.env` file.
 - `estimate_storage_cost` no longer says both plans have no request fees; that is XNS Flow.
 - The page reports the height of its content, so no empty space is left under it.
 

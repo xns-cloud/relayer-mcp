@@ -81,6 +81,13 @@ describe('announced price changes and the 1 TB comparison', () => {
         expect(after.rows[1]).toMatchObject({ price: '$18.94', extra: 'plus request fees' });
     });
 
+    test('names the vendors it leaves out, and says when the prices are past their check date', () => {
+        const { valid_through: lastDay } = data.competitors;
+        expect(comparison(data, lastDay).source).toContain('Wasabi and Storj');
+        expect(comparison(data, lastDay).source).not.toContain('may have changed');
+        expect(comparison(data, '2099-01-01').source).toContain('prices may have changed since');
+    });
+
     test('says when a vendor\'s download limit does not cover the load', () => {
         const wasabi = (downloads) => estimate(data, 2, downloads).competitors.find((vendor) => vendor.name === 'Wasabi');
         expect(wasabi(5).coversRequestedDownloads).toBe(false);

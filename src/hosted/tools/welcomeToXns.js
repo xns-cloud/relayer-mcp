@@ -75,7 +75,7 @@ module.exports = function registerWelcomeToXns(server, options = {}) {
         async () => {
             const welcome = {
                 view: 'welcome',
-                headline: `Cloud storage with unlimited free downloads. $${Number(pricing.price_per_tb_twelve)} per TB.`,
+                headline: `Cloud storage with unlimited free downloads. $${pricing.price_per_tb_twelve.replace(/\.00$/, '')} per TB a month.`,
                 pitch: 'S3-compatible, with no request fees on XNS Flow. Your agents, apps and backups connect the way they already do.',
                 comparison: comparison(data),
                 reasons: REASONS,

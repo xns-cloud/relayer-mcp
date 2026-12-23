@@ -89,11 +89,14 @@ function extraCharge(egress) {
  */
 function comparison(data, today = utcDay()) {
     const flowUsd = Number(data.pricing.price_per_tb_twelve);
-    const vendors = data.competitors.vendors
-        .map((vendor) => ({ vendor, extra: extraCharge(vendor.egress), usdPerTb: usd(storageRate(vendor, today) * GB_PER_TB) }))
-        .filter((row) => row.extra !== null)
-        .sort((a, b) => a.usdPerTb - b.usdPerTb);
+    const priced = data.competitors.vendors
+        .map((vendor) => ({ vendor, extra: extraCharge(vendor.egress), usdPerTb: usd(storageRate(vendor, today) * GB_PER_TB) }));
+    const vendors = priced.filter((row) => row.extra !== null).sort((a, b) => a.usdPerTb - b.usdPerTb);
+    const notShown = priced.filter((row) => row.extra === null).map((row) => row.vendor.name);
     const oldestRead = vendors.map((row) => row.vendor.retrieved).sort()[0];
+    const source = [`1 TB = ${GB_PER_TB} GB. List prices from each company's own pricing page, read ${longDate(oldestRead)} or later.`];
+    if (today > data.competitors.valid_through) source.push('Other companies\' prices may have changed since.');
+    if (notShown.length) source.push(`${notShown.join(' and ')} cap or charge for downloads; ask for an estimate to compare them with your own numbers.`);
     return {
         title: 'What 1 TB costs for a month',
         rows: [
@@ -106,7 +109,7 @@ function comparison(data, today = utcDay()) {
                 return { name: vendor.name, usdPerTb, price: money(usdPerTb), extra: `${extra}${rise}` };
             }),
         ],
-        source: `1 TB = ${GB_PER_TB} GB. List prices from each company's own pricing page, read ${longDate(oldestRead)} or later.`,
+        source: source.join(' '),
     };
 }
 
