@@ -410,13 +410,24 @@
     });
   }
 
+  // The console sends an account's id as its name when the account has none. Those ids are long,
+  // so they are shown as their first characters and their ending.
+  function accountLabel(account) {
+    const id = str(account.id);
+    const name = str(account.name);
+    if (name && name !== id) return name;
+    if (id.length <= 16) return id;
+    const ending = id.includes('_') ? id.slice(id.lastIndexOf('_') + 1) : id.slice(-4);
+    return id.slice(0, 8) + '…' + ending;
+  }
+
   function renderSetup(data) {
     const account = data.account || {};
     const steps = list(data.steps);
     const relayer = steps.find(function (s) { return Array.isArray(s.options); }) || {};
     const tools = steps.find(function (s) { return s.cli; }) || {};
     const demo = steps.find(function (s) { return s.link; }) || {};
-    const names = list(account.accounts).map(function (a) { return str(a.name); }).filter(Boolean);
+    const names = list(account.accounts).map(accountLabel).filter(Boolean);
     const cli = tools.cli || {};
     return [
       el('div', { class: 'brand', text: 'XNS' }),

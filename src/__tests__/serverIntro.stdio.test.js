@@ -63,7 +63,7 @@ describe('server introduction over stdio', () => {
         const install = instructions.indexOf('/plugin install xns-storage@xns-cloud');
         expect(add).toBeGreaterThanOrEqual(0);
         expect(install).toBeGreaterThan(add);
-        expect(replies[0].result.serverInfo.version).toBe('0.23.0');
+        expect(replies[0].result.serverInfo.version).toBe('0.23.1');
     });
 
     test('tools/list returns 23 tools, each with a title in plain words', () => {
