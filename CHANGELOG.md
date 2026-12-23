@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1] — 2026-12-23
+
+### Fixed
+
+- The hosted connector's setup page shows a short form of the id, such as `3f9a1c72…cus2`, for a
+  storage account that has no name. It showed the whole id.
+
 ## [0.23.0] — 2026-12-22
 
 All of this is in the hosted connector.
