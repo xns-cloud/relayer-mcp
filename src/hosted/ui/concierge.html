@@ -126,6 +126,7 @@
       run().then(function () {
         button.disabled = false;
         button.textContent = label;
+        clearNote(button);
       }, function (err) {
         button.disabled = false;
         button.textContent = label;
@@ -191,11 +192,15 @@
 
   // Shows the note right under the button that failed, where the person is looking. If the page
   // was redrawn while the request was out, the button is gone, so the note goes at the top instead.
+  function clearNote(button) {
+    const old = button.nextElementSibling;
+    if (old && old.classList.contains('note')) old.remove();
+  }
+
   function showNote(button, text) {
     const note = el('p', { class: 'muted note', text: text });
     if (document.contains(button)) {
-      const old = button.nextElementSibling;
-      if (old && old.classList.contains('note')) old.remove();
+      clearNote(button);
       button.insertAdjacentElement('afterend', note);
     } else {
       const app = document.getElementById('app');

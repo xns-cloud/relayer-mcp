@@ -91,8 +91,8 @@ describe('setup commands pasted as a whole block', () => {
     test('Windows: xns.exe is downloaded beside the working copy and moved over it only on success', async () => {
         await start((_req, res) => res.end());
         const [download, install] = (await cliCommands('Windows (PowerShell)')).split('\n');
-        expect(download).toMatch(/^curl\.exe -fL -o xns\.exe https:/);
-        expect(install).toMatch(/^if \(\$\?\) \{ move -Force xns\.exe /);
+        expect(download).toMatch(/^curl\.exe -fL -o "\$env:TEMP\\xns\.exe" https:/);
+        expect(install).toMatch(/^if \(\$\?\) \{ move -Force "\$env:TEMP\\xns\.exe" /);
     });
 
     test('Mac: when the compose file cannot be downloaded, nothing is started', async () => {

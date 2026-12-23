@@ -174,7 +174,7 @@ describe('hosted concierge', () => {
         for (const way of local.ways.slice(1)) {
             expect(way.commands.at(-1)).toContain('docker compose up -d');
             // A whole block is pasted at once, so every line has to be a command.
-            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|\{ \[ -f \.env|chmod|docker|if \(\$\?\) \{ docker) /);
+            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|\{ \[ -f \.env|chmod|docker|if \(\$\?\) \{ move) /);
         }
         // Docker Desktop can refuse the release file's host mounts, so it gets the quickstart file.
         for (const way of local.ways.filter((w) => ['Mac', 'Windows'].includes(w.system))) {

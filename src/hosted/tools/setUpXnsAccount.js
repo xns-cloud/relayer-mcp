@@ -44,8 +44,8 @@ function unixCli(system, platform) {
         system,
         commands: chained([
             `curl -fL -o xns ${CLI_RELEASE_URL}/${platform}/xns`,
-            'chmod +x xns',
-            'sudo mkdir -p /usr/local/bin && sudo mv xns /usr/local/bin/xns',
+            // install makes root the owner, so only root can change the program later.
+            'sudo mkdir -p /usr/local/bin && sudo install -m 755 xns /usr/local/bin/xns && rm xns',
         ]),
     };
 }
@@ -57,8 +57,8 @@ const CLI_INSTALL = [
     unixCli('Mac with Intel', 'darwin-amd64'),
     // Windows keeps this folder on every user's PATH, so xns runs from anywhere.
     { system: 'Windows (PowerShell)', commands: [
-        `curl.exe -fL -o xns.exe ${CLI_RELEASE_URL}/windows-amd64/xns.exe`,
-        'if ($?) { move -Force xns.exe "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" }',
+        `curl.exe -fL -o "$env:TEMP\\xns.exe" ${CLI_RELEASE_URL}/windows-amd64/xns.exe`,
+        'if ($?) { move -Force "$env:TEMP\\xns.exe" "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" }',
     ] },
 ];
 
