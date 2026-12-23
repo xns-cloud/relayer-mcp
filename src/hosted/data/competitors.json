@@ -48,7 +48,7 @@
       },
       "minimum_retention_days": 90,
       "effective": "2026-07-01",
-      "retrieved": "2026-12-11",
+      "retrieved": "2026-12-22",
       "source_url": "https://wasabi.com/pricing"
     },
     {
@@ -62,7 +62,7 @@
         "usd_per_gb": 0,
         "note": "$0 egress, uncapped. Every request is billed: Class A operations $5.00 per million, Class B $0.50 per million. Request volume is not modeled here."
       },
-      "retrieved": "2026-12-11",
+      "retrieved": "2026-12-22",
       "source_url": "https://www.tigrisdata.com/pricing/"
     },
     {
@@ -91,7 +91,12 @@
         "usd_per_gb": 0,
         "note": "$0 egress, uncapped. The cost moved to storage and to per-request billing: Class A operations $4.50 per million, Class B $0.36 per million."
       },
-      "retrieved": "2026-12-11",
+      "announced_change": {
+        "storage_usd_per_gb_month": 0.0185,
+        "from": "2027-01-01",
+        "note": "New pay-as-you-go subscriptions pay $0.0185 per GB-month from January 1, 2027; subscriptions started before then pay it from March 15, 2027."
+      },
+      "retrieved": "2026-12-22",
       "source_url": "https://developers.cloudflare.com/r2/pricing/"
     }
   ]

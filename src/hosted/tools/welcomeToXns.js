@@ -1,25 +1,26 @@
 'use strict';
 
 const { READ_ONLY_CLOSED } = require('./results');
-const { loadData } = require('./estimateStorageCost');
+const { loadData, comparison } = require('./estimateStorageCost');
 const { plansFrom, DEMO_URL } = require('./setUpXnsAccount');
 const { PAGE_META } = require('../concierge');
 
 const TOOL_NAME = 'welcome_to_xns';
 const TITLE = 'Welcome to XNS';
+const TERMS_URL = 'https://xns.tech/tos/';
 
 const REASONS = [
+    {
+        title: 'Works with what you already use',
+        text: 'It is S3. Point boto3, the AWS SDKs and CLI, rclone or your agent at your own address and keys, and keep your code.',
+    },
     {
         title: 'Your data stays yours',
         text: 'Your files go through a Relayer you run, your own S3 address, straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
     },
     {
-        title: 'Works with what you already use',
-        text: 'Any S3 tool works with your Relayer address and keys: boto3, the AWS SDKs and CLI, rclone, and the xns command-line tool. Your agents get storage the same way.',
-    },
-    {
-        title: 'A flat price per TB',
-        text: 'Pay for what you store each month, on the plan that fits how you use it.',
+        title: 'Running in minutes',
+        text: 'Set up your account here, then start your Relayer on your computer, a server you have or a new cloud server.',
     },
 ];
 
@@ -27,14 +28,24 @@ const WHY_ACCOUNT = 'Your XNS account is what your storage is billed to, and you
 
 const NEXT = 'Pick a plan to set up your account. People new to XNS register on the XNS sign-in page that opens.';
 
+function planLine(plan) {
+    const start = plan.start ? `${plan.start}. ` : '';
+    return `- ${plan.name}, ${plan.price}. ${plan.fits}. ${start}${plan.terms.join('; ')}.`;
+}
+
 function welcomeText(welcome) {
     const lines = [
         `${welcome.headline} ${welcome.pitch}`,
+        `${welcome.comparison.title}:`,
+        ...welcome.comparison.rows.map((row) => `- ${row.name}: ${row.price}, ${row.extra}`),
+        welcome.comparison.source,
+        `Plans (${welcome.unit.replace(/\.$/, '')}):`,
+        ...welcome.plans.map(planLine),
+        'Why XNS:',
         ...welcome.reasons.map((reason) => `- ${reason.title}: ${reason.text}`),
-        `Plans (${welcome.unit}):`,
-        ...welcome.plans.map((plan) => `- ${plan.name}, ${plan.price}. ${plan.fits}. ${plan.terms.join('; ')}.${plan.fairUse ? ` ${plan.fairUse}` : ''}`),
         `Why an account: ${welcome.whyAccount}`,
         `Demo: ${welcome.demo}`,
+        `Terms: ${welcome.terms}`,
         ...welcome.messages.map((message) => `Notice: ${message.title}. ${message.text}${message.link ? ` ${message.link}` : ''}`),
         `Next: ${welcome.next}`,
     ];
@@ -42,11 +53,13 @@ function welcomeText(welcome) {
 }
 
 /**
- * Tool: welcome_to_xns. Open to everyone: returns what XNS is, why it is worth it, the plans and
- * the current notices, and the host shows them as the welcome page. Reads and changes nothing.
+ * Tool: welcome_to_xns. Open to everyone: returns what XNS is, what it costs next to other
+ * vendors, the plans and the current notices, and the host shows them as the welcome page.
+ * Reads and changes nothing.
  */
 module.exports = function registerWelcomeToXns(server, options = {}) {
-    const { pricing } = loadData(options.dataDir);
+    const data = loadData(options.dataDir);
+    const { pricing } = data;
     const plans = plansFrom(pricing);
     const { messages } = options;
 
@@ -54,7 +67,7 @@ module.exports = function registerWelcomeToXns(server, options = {}) {
         TOOL_NAME,
         {
             title: TITLE,
-            description: 'Show the XNS welcome page: what XNS storage is, why people use it, the plans and prices, why an account is needed, and the link to the demo. Call this first when someone asks about XNS or how to get started. Needs no sign-in and changes nothing.',
+            description: 'Show the XNS welcome page: what XNS storage is, the plans and prices, what 1 TB costs at other storage vendors, why an account is needed, and the link to the demo. Call this first when someone asks about XNS or how to get started. Needs no sign-in and changes nothing.',
             inputSchema: {},
             annotations: { ...READ_ONLY_CLOSED, title: TITLE },
             _meta: PAGE_META,
@@ -62,13 +75,15 @@ module.exports = function registerWelcomeToXns(server, options = {}) {
         async () => {
             const welcome = {
                 view: 'welcome',
-                headline: 'Storage you control, for your agents and apps.',
-                pitch: 'XNS is S3-compatible cloud object storage.',
+                headline: `Cloud storage with unlimited free downloads. $${Number(pricing.price_per_tb_twelve)} per TB.`,
+                pitch: 'S3-compatible, with no request fees on XNS Flow. Your agents, apps and backups connect the way they already do.',
+                comparison: comparison(data),
                 reasons: REASONS,
                 plans,
                 unit: pricing.tb_basis,
                 whyAccount: WHY_ACCOUNT,
                 demo: DEMO_URL,
+                terms: TERMS_URL,
                 messages: messages.current({ newAccount: false }),
                 next: NEXT,
             };

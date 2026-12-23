@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { estimate, loadJson } = require('../../hosted/tools/estimateStorageCost');
+const { estimate, comparison, loadJson } = require('../../hosted/tools/estimateStorageCost');
 const registerEstimate = require('../../hosted/tools/estimateStorageCost');
 
 const dataDir = path.join(__dirname, '..', '..', 'hosted', 'data');
@@ -57,6 +57,33 @@ describe('estimate_storage_cost price math', () => {
     test('XNS Hold allows downloads up to the data stored', () => {
         expect(estimate(data, 5, 5).plans.six.downloadAllowanceTb).toBe(5);
         expect(estimate(data, 5, 5).plans.twelve.downloadAllowanceTb).toBeNull();
+    });
+});
+
+describe('announced price changes and the 1 TB comparison', () => {
+    const r2 = (today) => estimate(data, 1, 1, today).competitors.find((vendor) => vendor.name === 'Cloudflare R2');
+
+    test('a vendor\'s announced price takes over on its date, not before', () => {
+        // 1024 GB at $0.015, then at $0.0185.
+        expect(r2('2026-12-31').storageUsd).toBe(15.36);
+        expect(r2('2027-01-01').storageUsd).toBe(18.94);
+        expect(r2('2026-12-31').announcedChange).toMatch(/January 1, 2027/);
+    });
+
+    test('lists XNS Flow first, then the vendors that sell unlimited or metered downloads, cheapest first', () => {
+        const before = comparison(data, '2026-12-31');
+        expect(before.rows.map((row) => [row.name, row.price])).toEqual([
+            ['XNS Flow', '$12.00'], ['Cloudflare R2', '$15.36'], ['Tigris', '$20.48'], ['Amazon S3 Standard', '$23.55'],
+        ]);
+        expect(before.rows[1].extra).toBe('plus request fees; $18.94 for new customers from January 1, 2027');
+        const after = comparison(data, '2027-01-01');
+        expect(after.rows[1]).toMatchObject({ price: '$18.94', extra: 'plus request fees' });
+    });
+
+    test('says when a vendor\'s download limit does not cover the load', () => {
+        const wasabi = (downloads) => estimate(data, 2, downloads).competitors.find((vendor) => vendor.name === 'Wasabi');
+        expect(wasabi(5).coversRequestedDownloads).toBe(false);
+        expect(wasabi(2).coversRequestedDownloads).toBe(true);
     });
 });
 

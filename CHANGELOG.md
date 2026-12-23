@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.23.0] — 2026-12-22
+
+All of this is in the hosted connector.
+
+### Added
+
+- The welcome page and its text answer open with the price and what 1 TB costs for a month at
+  Cloudflare R2, Tigris and Amazon S3. XNS Hold shows its 100 GB free start.
+- `get_relayer_setup_bundle` with target `local` returns one set of commands per system: the
+  one-line installer for Ubuntu 24.04 and Debian 12, and a block to paste for Mac or other Linux
+  and for Windows. They are in `ways`, which replaces `steps`.
+- Commands on the page have a Copy button, and the page shows how to install the `xns`
+  command-line tool on each system.
+- `estimate_storage_cost` uses a vendor's announced price from its start date (Cloudflare R2,
+  January 1, 2027) and says when a vendor's download limit does not cover the load.
+
+### Changed
+
+- The plan buttons are shorter, long commands wrap, and the terms of service are linked under the
+  plans.
+
+### Fixed
+
+- The setup steps no longer say the S3 address answers as soon as the containers start. It answers
+  once the Relayer is claimed.
+- `estimate_storage_cost` no longer says both plans have no request fees; that is XNS Flow.
+- The page reports the height of its content, so no empty space is left under it.
+
 ## [0.22.3] — 2026-12-18
 
 ### Changed

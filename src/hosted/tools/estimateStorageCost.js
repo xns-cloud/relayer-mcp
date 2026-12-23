@@ -54,19 +54,76 @@ function egressCostUsd(egress, downloadGb) {
     return { usd: 0, note: 'Egress pricing for this vendor is not modeled.' };
 }
 
+function utcDay(now = Date.now()) {
+    return new Date(now).toISOString().slice(0, 10);
+}
+
+/** The vendor's storage rate for a customer who signs up on the given day (YYYY-MM-DD, UTC). */
+function storageRate(vendor, today) {
+    const change = vendor.announced_change;
+    return change && today >= change.from ? change.storage_usd_per_gb_month : vendor.storage_usd_per_gb_month;
+}
+
+function money(value) {
+    return `$${value.toFixed(2)}`;
+}
+
+function longDate(day) {
+    return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
+
+// What a vendor charges on top of storage, for the vendors that sell downloads without a ceiling,
+// as XNS Flow does. The others return null and get no row: a ratio limit or a lower storage price
+// with metered downloads is not the same product.
+function extraCharge(egress) {
+    if (egress.model === 'free_uncapped') return 'plus request fees';
+    if (egress.model === 'tiered') return `plus up to ${money(egress.tiers_usd_per_gb[0].price)} per GB downloaded`;
+    return null;
+}
+
+/**
+ * One TB stored for a month: XNS Flow first, then the vendors extraCharge knows, cheapest first.
+ * Vendor prices are storage only, with what they add on top said in words.
+ * @param {{pricing:object, competitors:object}} data
+ * @param {string} [today] the day the prices are for, YYYY-MM-DD
+ */
+function comparison(data, today = utcDay()) {
+    const flowUsd = Number(data.pricing.price_per_tb_twelve);
+    const vendors = data.competitors.vendors
+        .map((vendor) => ({ vendor, extra: extraCharge(vendor.egress), usdPerTb: usd(storageRate(vendor, today) * GB_PER_TB) }))
+        .filter((row) => row.extra !== null)
+        .sort((a, b) => a.usdPerTb - b.usdPerTb);
+    const oldestRead = vendors.map((row) => row.vendor.retrieved).sort()[0];
+    return {
+        title: 'What 1 TB costs for a month',
+        rows: [
+            { name: data.pricing.twelve_dollar_plan.name, usdPerTb: flowUsd, price: money(flowUsd), extra: 'unlimited downloads, no request fees', xns: true },
+            ...vendors.map(({ vendor, extra, usdPerTb }) => {
+                const change = vendor.announced_change;
+                const rise = change && today < change.from
+                    ? `; ${money(change.storage_usd_per_gb_month * GB_PER_TB)} for new customers from ${longDate(change.from)}`
+                    : '';
+                return { name: vendor.name, usdPerTb, price: money(usdPerTb), extra: `${extra}${rise}` };
+            }),
+        ],
+        source: `1 TB = ${GB_PER_TB} GB. List prices from each company's own pricing page, read ${longDate(oldestRead)} or later.`,
+    };
+}
+
 /**
  * The estimate itself, kept apart from the tool wiring so it can be tested directly.
  * @param {{pricing:object, competitors:object}} data
  * @param {number} terabytes data stored, in TB of 1024 GB
  * @param {number} downloadTerabytes data downloaded per month, in TB
+ * @param {string} [today] the day the prices are for, YYYY-MM-DD
  */
-function estimate(data, terabytes, downloadTerabytes) {
+function estimate(data, terabytes, downloadTerabytes, today = utcDay()) {
     const sixPerTb = Number(data.pricing.price_per_tb);
     const twelvePerTb = Number(data.pricing.price_per_tb_twelve);
     const storedGb = terabytes * GB_PER_TB;
     const downloadGb = downloadTerabytes * GB_PER_TB;
     const competitors = data.competitors.vendors.map((vendor) => {
-        const storage = storedGb * vendor.storage_usd_per_gb_month;
+        const storage = storedGb * storageRate(vendor, today);
         const egress = egressCostUsd(vendor.egress, downloadGb);
         const entry = {
             name: vendor.name,
@@ -77,6 +134,11 @@ function estimate(data, terabytes, downloadTerabytes) {
             retrieved: vendor.retrieved,
         };
         if (egress.note) entry.note = egress.note;
+        // The same flag XNS Hold carries, so a cheaper total is not read as covering this load.
+        if (vendor.egress.model === 'free_to_ratio_policy') {
+            entry.coversRequestedDownloads = downloadTerabytes <= terabytes * vendor.egress.ratio_of_stored;
+        }
+        if (vendor.announced_change) entry.announcedChange = vendor.announced_change.note;
         if (vendor.minimum_retention_days) entry.minimumRetentionDays = vendor.minimum_retention_days;
         return entry;
     });
@@ -110,7 +172,7 @@ function estimate(data, terabytes, downloadTerabytes) {
             ...(downloadTerabytes > terabytes
                 ? ['The requested downloads are above XNS Hold\'s free allowance (1x the data stored), and the published terms give no price beyond it, so the XNS Hold figure is storage only. XNS Flow includes unlimited downloads.']
                 : []),
-            'XNS plans include protection overhead and charge no request fees; 30-day minimum retention applies.',
+            'XNS prices include protection overhead, and XNS Flow has no request fees. 30-day minimum retention applies.',
             'Competitor figures are list prices from each vendor\'s own page on the date shown, with request fees and minimums not modeled. Check sourceUrl before relying on them.',
         ],
     };
@@ -142,5 +204,6 @@ module.exports = function registerEstimateStorageCost(server, options = {}) {
 };
 
 module.exports.estimate = estimate;
+module.exports.comparison = comparison;
 module.exports.loadJson = loadJson;
 module.exports.loadData = loadData;

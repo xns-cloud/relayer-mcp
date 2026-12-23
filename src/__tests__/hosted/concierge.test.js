@@ -89,6 +89,11 @@ describe('hosted concierge', () => {
         // Hosts that show no page still get the same facts as text.
         const text = result.content[0].text;
         expect(text).toContain('XNS Hold, $6.00 per TB per month');
+        expect(text).toContain('Start with 100 GB free, no card needed');
+        // The price is in the first line, and the comparison leads with ours.
+        expect(text.split('\n')[0]).toContain('unlimited free downloads. $12 per TB');
+        expect(welcome.comparison.rows[0]).toMatchObject({ name: 'XNS Flow', price: '$12.00', xns: true });
+        expect(text).toContain('- XNS Flow: $12.00, unlimited downloads, no request fees');
         expect(text).toContain('https://xns.tech/demo');
     });
 
@@ -158,7 +163,13 @@ describe('hosted concierge', () => {
             expect(result.structuredContent.target).toBe(target);
         }
         const local = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } })).structuredContent;
-        expect(local.steps).toContain('docker compose up -d');
+        expect(local.ways.map((way) => way.system)).toEqual(['Ubuntu 24.04 or Debian 12', 'Mac, or other Linux', 'Windows']);
+        expect(local.ways[0].commands).toEqual(['curl -fsSL https://releases.xns.tech/relayer/install.sh | sh']);
+        for (const way of local.ways.slice(1)) {
+            expect(way.commands).toContain('docker compose up -d');
+            // A whole block is pasted at once, so every line has to be a command.
+            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|chmod|docker) /);
+        }
         const cloud = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } })).structuredContent;
         expect(cloud.userData).toMatch(/^#cloud-config/);
     });
