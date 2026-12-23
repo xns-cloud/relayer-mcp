@@ -6,7 +6,7 @@ const { openPage } = require('./fakePage');
 const LOCAL_ANSWER_MS = 200;
 
 /** The setup page with a slow answer for the local steps; cloud(args) answers for the cloud ones. */
-function setupPage(cloud) {
+function setupPage(cloud, localId = 'this_computer') {
     let bundle;
     registerBundle({ registerTool: (_name, _config, handler) => { bundle = handler; } }, {});
     const page = openPage({ host: async (method, params) => {
@@ -16,7 +16,7 @@ function setupPage(cloud) {
         return bundle(params.arguments);
     } });
     page.show({ structuredContent: { view: 'setup', account: { console: 'https://console.xns.tech' }, steps: [{ options: [
-        { where: 'The computer you are working on.', setupTarget: 'local' }, { where: 'A new cloud server.', setupTarget: 'cloud' },
+        { id: localId, where: 'The computer you are working on.', setupTarget: 'local' }, { where: 'A new cloud server.', setupTarget: 'cloud' },
     ] }] } });
     const [local, cloudButton] = page.buttons('Show me the steps');
     return {
@@ -48,6 +48,15 @@ test('when the later choice fails, the steps of the earlier choice still show', 
     expect(page.app.textContent).toContain('That did not work: request timed out.');
     await localAnswer();
     expect(heading()).toBe('The computer you are working on');
+});
+
+test('the firewall note shows for a server, not for the person\'s own computer', async () => {
+    for (const [id, shown] of [['this_computer', false], ['existing_server', true]]) {
+        const { page, local, localAnswer } = setupPage(undefined, id);
+        local.click();
+        await localAnswer();
+        expect(page.byId('relayer-steps').textContent.includes('first close ports 8888 and 9000')).toBe(shown);
+    }
 });
 
 test('the setup page has a button that opens the console', () => {

@@ -344,7 +344,7 @@
             return callTool('get_relayer_setup_bundle', { target: option.setupTarget }).then(function (result) {
               if (asked < stepsShown) return;
               stepsShown = asked;
-              showRelayerSteps(where, result.structuredContent || {});
+              showRelayerSteps(where, result.structuredContent || {}, option.id === 'this_computer');
             });
           }, offerSetup ? 'quiet' : ''),
         ]),
@@ -353,7 +353,7 @@
   }
 
   // The steps for one Relayer option, shown under the cards so the person can copy them.
-  function showRelayerSteps(where, bundle) {
+  function showRelayerSteps(where, bundle, ownComputer) {
     const panel = document.getElementById('relayer-steps');
     if (!panel) return;
     const body = bundle.userData
@@ -362,7 +362,8 @@
         el('p', { class: 'muted', text: str(bundle.before) }),
         codeBlock(str(bundle.userData)),
       ]
-      : [el('p', { class: 'muted', text: str(bundle.before) })].concat(commandSets(bundle.ways));
+      // What to do before starting is about servers, so it is left out for the person's own computer.
+      : [ownComputer ? null : el('p', { class: 'muted', text: str(bundle.before) })].concat(commandSets(bundle.ways)).filter(Boolean);
     panel.replaceChildren.apply(panel, [el('h3', { text: where })].concat(body, [
       el('h3', { text: 'Then' }),
       el('ol', null, list(bundle.nextSteps).map(function (s) { return el('li', { text: str(s) }); })),
