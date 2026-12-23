@@ -167,7 +167,7 @@ describe('hosted concierge', () => {
         }
         const local = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } })).structuredContent;
         expect(local.ways.map((way) => way.system)).toEqual(['Ubuntu 24.04 or Debian 12', 'Mac', 'Windows', 'Other Linux']);
-        expect(local.ways[0].commands).toEqual(['curl -fsSL -o install-xns.sh https://releases.xns.tech/relayer/install.sh && sh install-xns.sh']);
+        expect(local.ways[0].commands).toEqual(['curl -fsSL -o ~/install-xns.sh https://releases.xns.tech/relayer/install.sh && sh ~/install-xns.sh']);
         // What the installer refuses, and what it changes for the user, are said before it is run.
         expect(local.ways[0].intro).toContain('Signed in as root?');
         expect(local.ways[0].intro).toContain('docker group');
@@ -182,8 +182,9 @@ describe('hosted concierge', () => {
             expect(way.commands.join('\n')).not.toContain('releases.xns.tech');
         }
         // The S3 address comes after the claim, because it answers only then.
-        expect(local.nextSteps[0]).toMatch(/claim the Relayer\.$/);
-        expect(local.nextSteps[1]).toContain('keep ports 8888 and 9000 closed');
+        expect(local.nextSteps[0]).toContain('claim the Relayer. XNS Flow asks for a card at this step');
+        // Read before the commands: the Relayer is reachable from the moment it starts.
+        expect(local.before).toContain('first close ports 8888 and 9000');
         expect(local.nextSteps[2]).toContain('http://localhost:9000');
         const cloud = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } })).structuredContent;
         expect(cloud.userData).toMatch(/^#cloud-config/);
@@ -193,7 +194,7 @@ describe('hosted concierge', () => {
         // dashboard is reached over SSH rather than plain http across the internet.
         const steps = cloud.nextSteps.join(' ');
         expect(steps).not.toMatch(/https?:\/\/<server address>/);
-        expect(steps).toContain('ssh -L 8888:localhost:8888');
+        expect(steps).toContain('-L 8888:localhost:8888');
         expect(steps).toContain('DNS A record');
         expect(steps).toContain('https://<your domain>:9443');
     });

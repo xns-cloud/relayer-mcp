@@ -56,7 +56,10 @@ const CLI_INSTALL = [
     unixCli('Mac with Apple silicon', 'darwin-arm64'),
     unixCli('Mac with Intel', 'darwin-amd64'),
     // Windows keeps this folder on every user's PATH, so xns runs from anywhere.
-    { system: 'Windows (PowerShell)', commands: [`curl.exe -fL -o "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" ${CLI_RELEASE_URL}/windows-amd64/xns.exe`] },
+    { system: 'Windows (PowerShell)', commands: [
+        `curl.exe -fL -o xns.exe ${CLI_RELEASE_URL}/windows-amd64/xns.exe`,
+        'if ($?) { move -Force xns.exe "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" }',
+    ] },
 ];
 
 // Every new account that starts on XNS Hold gets this (xns.tech/tos section 11.1, and the console's
@@ -90,7 +93,7 @@ function relayerStep(location) {
         why: 'The Relayer is a gateway you run, and it is your S3 address. Your files go from it straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
         options,
         how: 'get_relayer_setup_bundle returns the ready-to-paste setup: pass the setupTarget of the option you pick as its target.',
-        after: 'Open the Relayer dashboard on port 8888 of that machine, sign in with your XNS account and claim the Relayer.',
+        after: 'Open the Relayer dashboard on port 8888 of that machine (over SSH when it has a public address; the setup text has the command), sign in with your XNS account and claim the Relayer.',
     };
 }
 
@@ -117,6 +120,7 @@ function accountReport(data, consoleUrl) {
         created,
         summary,
         accounts: data.accounts.map(shapeAccount),
+        console: consoleUrl,
         manage: `Billing and payment details are in the XNS console: ${consoleUrl}. To change plan, open a support ticket there.`,
     };
 }
@@ -145,7 +149,7 @@ function buildSteps(location) {
                     'xns ls s3://my-bucket/',
                 ],
             },
-            address: 'http://localhost:9000 is the address on the Relayer\'s own machine. From another machine, use http://<its address>:9000 or your https address.',
+            address: 'http://localhost:9000 is the address on the Relayer\'s own machine, and on your computer while the SSH connection from the setup steps is open. From others on the same network, use http://<its address>:9000. With a domain, use your https address.',
             otherApps: 'Any S3 tool works with the same address and keys: boto3, the AWS SDKs and CLI, and rclone.',
         },
     ];

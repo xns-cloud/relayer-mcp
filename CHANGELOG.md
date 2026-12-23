@@ -12,6 +12,8 @@ All of this is in the hosted connector.
   one-command installer for Ubuntu 24.04 and Debian 12, and a block to paste for Mac, Windows and
   other Linux. Mac and Windows use the quickstart compose file, which mounts nothing from the host.
   They are in `ways`, which replaces `steps`.
+- The setup page has a button that opens the XNS console, and the claim step says which plan asks
+  for a card.
 - Commands on the page have a Copy button, and the page shows how to install the `xns`
   command-line tool on each system.
 - `estimate_storage_cost` uses a vendor's announced price from its start date (Cloudflare R2,

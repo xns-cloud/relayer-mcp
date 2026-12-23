@@ -70,6 +70,31 @@ describe('setup commands pasted as a whole block', () => {
         expect(box.docker().trim().split('\n')).toHaveLength(2);
     });
 
+    test('Other Linux: after a cut-off .env download, pasting the block again gets the whole .env', async () => {
+        const whole = 'COMPOSE_PROFILES=audit\nS3_PORT=9000\n';
+        let cut = true;
+        await start((req, res) => {
+            if (!req.url.endsWith('/.env')) return res.end('services: {}\n');
+            if (!cut) return res.end(whole);
+            res.writeHead(200, { 'Content-Length': String(whole.length) });
+            return res.write(whole.slice(0, 20), () => setTimeout(() => res.destroy(), 100));
+        });
+        const text = await relayerCommands('Other Linux');
+        await box.paste(text);
+        expect(box.docker()).toBe('');
+        cut = false;
+        expect((await box.paste(text)).code).toBe(0);
+        expect(fs.readFileSync(path.join(box.home, 'xns-relayer', '.env'), 'utf8')).toBe(whole);
+        expect(box.docker()).not.toBe('');
+    });
+
+    test('Windows: xns.exe is downloaded beside the working copy and moved over it only on success', async () => {
+        await start((_req, res) => res.end());
+        const [download, install] = (await cliCommands('Windows (PowerShell)')).split('\n');
+        expect(download).toMatch(/^curl\.exe -fL -o xns\.exe https:/);
+        expect(install).toMatch(/^if \(\$\?\) \{ move -Force xns\.exe /);
+    });
+
     test('Mac: when the compose file cannot be downloaded, nothing is started', async () => {
         await start((_req, res) => unavailable(res));
         const { code } = await box.paste(await relayerCommands('Mac'));

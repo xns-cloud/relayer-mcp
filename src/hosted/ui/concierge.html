@@ -323,8 +323,9 @@
     ]);
   }
 
-  // Counts presses of "Show me the steps", so an answer that arrives late is dropped.
+  // Presses of "Show me the steps" are numbered, so a late answer never replaces a newer one.
   let stepsAsked = 0;
+  let stepsShown = 0;
 
   function relayerCards(step, offerSetup) {
     return list(step.options).map(function (option) {
@@ -341,7 +342,9 @@
           stepButton('Show me the steps', function () {
             const asked = ++stepsAsked;
             return callTool('get_relayer_setup_bundle', { target: option.setupTarget }).then(function (result) {
-              if (asked === stepsAsked) showRelayerSteps(where, result.structuredContent || {});
+              if (asked < stepsShown) return;
+              stepsShown = asked;
+              showRelayerSteps(where, result.structuredContent || {});
             });
           }, offerSetup ? 'quiet' : ''),
         ]),
@@ -359,7 +362,7 @@
         el('p', { class: 'muted', text: str(bundle.before) }),
         codeBlock(str(bundle.userData)),
       ]
-      : commandSets(bundle.ways);
+      : [el('p', { class: 'muted', text: str(bundle.before) })].concat(commandSets(bundle.ways));
     panel.replaceChildren.apply(panel, [el('h3', { text: where })].concat(body, [
       el('h3', { text: 'Then' }),
       el('ol', null, list(bundle.nextSteps).map(function (s) { return el('li', { text: str(s) }); })),
@@ -421,7 +424,10 @@
       el('p', { class: 'muted small', text: str(tools.address) }),
       el('h3', { class: 'gap', text: 'Store your first file' }),
       codeBlock(list(cli.firstCommands).slice(1).map(str).join('\n')),
-      el('div', { class: 'row' }, [demo.link ? linkButton('Watch the demo', demo.link) : null]),
+      el('div', { class: 'row' }, [
+        account.console ? linkButton('Open the XNS console', account.console) : null,
+        demo.link ? linkButton('Watch the demo', demo.link) : null,
+      ]),
       el('p', { class: 'muted', text: str(account.manage) }),
     ]);
   }

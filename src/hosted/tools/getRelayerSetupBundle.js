@@ -19,12 +19,18 @@ const INSTALL_SCRIPT_URL = 'https://releases.xns.tech/relayer/install.sh';
 const DOCKER_URL = 'https://docs.docker.com/get-started/get-docker/';
 
 // Reaches a server's dashboard and S3 port over SSH, so neither has to be open to the internet.
-const TUNNEL = 'ssh -L 8888:localhost:8888 -L 9000:localhost:9000 <user>@<server address>';
+// It stops with an error when a Relayer on the person's own computer already holds the ports.
+const TUNNEL = 'ssh -o ExitOnForwardFailure=yes -L 8888:localhost:8888 -L 9000:localhost:9000 <user>@<server address>';
+
+// The console asks an account with no free tier for a card when it claims a Relayer.
+const CLAIM = 'sign in with your XNS account and claim the Relayer. XNS Flow asks for a card at this step; a new XNS Hold account starts without one.';
+
+const LOCAL_BEFORE = 'On a server with a public address, first close ports 8888 and 9000 in your provider\'s firewall. Docker opens ports past the server\'s own firewall.';
 
 // The S3 port answers only once the Relayer is claimed, so the claim comes before the address.
 const LOCAL_NEXT_STEPS = [
-    'Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), sign in with your XNS account and claim the Relayer.',
-    `For a server with a public address, keep ports 8888 and 9000 closed in its firewall. Run ${TUNNEL} on your computer, leave it running and open http://localhost:8888 there.`,
+    `Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), ${CLAIM}`,
+    `For a server with a public address, run ${TUNNEL} on your computer, leave it running and open http://localhost:8888 there.`,
     'Your S3 address is then http://localhost:9000 on that machine, and http://<its address>:9000 from others on your network. Create an access key in the dashboard and connect your tools.',
     'For https, use the dashboard\'s Certificates page. The https address is on port 9443.',
 ];
@@ -32,9 +38,9 @@ const LOCAL_NEXT_STEPS = [
 const CLOUD_NEXT_STEPS = [
     'In your provider\'s firewall, open port 22 to your own address, and ports 80 and 443 to everyone if you set a domain. Keep the other ports closed.',
     'If you set a domain, add a DNS A record that points it to the server\'s address.',
-    `Give the server a few minutes to install. Then run ${TUNNEL} on your computer, leave it running and open http://localhost:8888. Sign in with your XNS account and claim the Relayer.`,
+    `Give the server a few minutes to install. Then run ${TUNNEL} on your computer, leave it running, open http://localhost:8888, ${CLAIM}`,
     'With a domain, your S3 address is https://<your domain>. Without one, it is http://localhost:9000, on the server itself and on your computer while that SSH connection is open.',
-    'To add https later, set up a domain you own on the dashboard\'s Certificates page and open port 9443. The address is then https://<your domain>:9443.',
+    'To add https later, point a domain you own at the server with a DNS A record, set it up on the dashboard\'s Certificates page (automatic for a domain on Cloudflare, or upload your own certificate) and open port 9443. The address is then https://<your domain>:9443.',
     'Create an access key in the dashboard and connect your tools.',
 ];
 
@@ -51,9 +57,9 @@ function localWays() {
     return [
         {
             system: 'Ubuntu 24.04 or Debian 12',
-            intro: 'One command, run as your own user with sudo. Signed in as root? Switch to a user first: adduser xns && usermod -aG sudo xns && su - xns. The command installs Docker if it is missing, adds your user to the docker group (which can control the whole machine), starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
+            intro: 'One command, run as your own user with sudo. Signed in as root? Switch to a user first: apt-get install -y sudo && adduser xns && usermod -aG sudo xns && su - xns. The command installs Docker if it is missing, adds your user to the docker group (which can control the whole machine), starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
             // Downloaded first: piped into sh, a failed download would look like a finished install.
-            commands: [`curl -fsSL -o install-xns.sh ${INSTALL_SCRIPT_URL} && sh install-xns.sh`],
+            commands: [`curl -fsSL -o ~/install-xns.sh ${INSTALL_SCRIPT_URL} && sh ~/install-xns.sh`],
         },
         {
             system: 'Mac',
@@ -72,7 +78,8 @@ function localWays() {
             commands: [
                 'mkdir -Force $HOME\\xns-relayer',
                 'cd $HOME\\xns-relayer',
-                `curl.exe -fsSL -o docker-compose.yml ${QUICKSTART_COMPOSE_URL}`,
+                // The full path makes this fail, and nothing start, when the folder could not be made.
+                `curl.exe -fsSL -o $HOME\\xns-relayer\\docker-compose.yml ${QUICKSTART_COMPOSE_URL}`,
                 'if ($?) { docker compose up -d }',
             ],
         },
@@ -84,7 +91,7 @@ function localWays() {
             commands: chained([
                 'mkdir -p ~/xns-relayer && cd ~/xns-relayer',
                 `curl -fsSL -o docker-compose.yml ${RELEASE_COMPOSE_URL}`,
-                `{ [ -f .env ] || curl -fsSL -o .env ${RELEASE_ENV_URL}; }`,
+                `{ [ -f .env ] || { curl -fsSL -o .env.new ${RELEASE_ENV_URL} && mv .env.new .env; }; }`,
                 'chmod 600 .env',
                 'docker compose up -d',
             ]),
@@ -126,7 +133,7 @@ module.exports = function registerGetRelayerSetupBundle(server, options = {}) {
                     userData: cloudInit,
                     nextSteps: CLOUD_NEXT_STEPS,
                 }
-                : { target, ways: localWays(), nextSteps: LOCAL_NEXT_STEPS };
+                : { target, before: LOCAL_BEFORE, ways: localWays(), nextSteps: LOCAL_NEXT_STEPS };
             // The page shows the same steps when a person asks to do it themselves.
             return { ...jsonResult(bundle), structuredContent: bundle };
         }
