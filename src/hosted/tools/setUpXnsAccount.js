@@ -64,7 +64,9 @@ const CLI_INSTALL = [
 
 // Every new account that starts on XNS Hold gets this (Ken, 2026-12-22, and the console's
 // sign-up promotion). It is not in pricing.json, so it is said here.
-const HOLD_START = 'New accounts start with 100 GB free for 90 days, no card needed. Add a card to continue after that';
+const HOLD_START = 'New accounts start with 100 GB free for 90 days, no card needed';
+// The console's own words for how it counts the free storage (Home.vue, AccountCharges.vue).
+const FREE_COUNTED = 'The free 100 GB is counted as network storage (your data plus redundancy)';
 
 // Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
 // the two tools cannot disagree.
@@ -83,7 +85,13 @@ function planFrom(id, entry) {
 }
 
 function plansFrom(pricing) {
-    return [planFrom('twelve', pricing.twelve_dollar_plan), { ...planFrom('six', pricing.six_dollar_plan), start: HOLD_START }];
+    const hold = planFrom('six', pricing.six_dollar_plan);
+    const price = String(pricing.six_dollar_plan.priceSpecification.price).replace(/\.00$/, '');
+    return [planFrom('twelve', pricing.twelve_dollar_plan), {
+        ...hold,
+        start: `${HOLD_START}. After that, add a card and pay $${price} per TB a month`,
+        terms: [...hold.terms, FREE_COUNTED],
+    }];
 }
 
 function relayerStep(location) {

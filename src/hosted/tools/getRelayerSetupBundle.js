@@ -30,13 +30,14 @@ const LOCAL_BEFORE = `On a server with a public address, first ${CLOSE_PORTS}`;
 
 // Cloudflare's proxy does not carry port 9443, so the record has to point straight at the server.
 const DNS_ONLY = 'On Cloudflare, set the record to DNS only.';
+const CERTIFICATE = 'Then set the domain up on the dashboard\'s Certificates page (automatic for a domain on Cloudflare, or upload your own certificate) and open port 9443.';
 
 // The S3 port answers only once the Relayer is claimed, so the claim comes before the address.
 const LOCAL_NEXT_STEPS = [
     `Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), ${CLAIM}`,
     `For a server with a public address, keep ports 8888 and 9000 closed. Run ${TUNNEL} on your computer (stop any Relayer running there first), leave it running and open http://localhost:8888 there.`,
     'Your S3 address is then http://localhost:9000 on that machine, and http://<its address>:9000 from others on your network. Create an access key in the dashboard and connect your tools.',
-    `For https, point a domain you own at that machine with a DNS record. ${DNS_ONLY} Then set the domain up on the dashboard's Certificates page. The https address is on port 9443.`,
+    `For https, point a domain you own at that machine with a DNS record. ${DNS_ONLY} ${CERTIFICATE} The address is then https://<your domain>:9443.`,
 ];
 
 const CLOUD_NEXT_STEPS = [
@@ -44,7 +45,7 @@ const CLOUD_NEXT_STEPS = [
     `If you set a domain, add a DNS A record that points it to the server's address. ${DNS_ONLY}`,
     `Give the server a few minutes to install. Then run ${TUNNEL} on your computer (stop any Relayer running there first), leave it running, open http://localhost:8888, ${CLAIM}`,
     'With a domain, your S3 address is https://<your domain>. Without one, it is http://localhost:9000, on the server itself and on your computer while that SSH connection is open.',
-    `To add https later, point a domain you own at the server with a DNS A record. ${DNS_ONLY} Then set the domain up on the dashboard's Certificates page (automatic for a domain on Cloudflare, or upload your own certificate) and open port 9443. The address is then https://<your domain>:9443.`,
+    `To add https later, point a domain you own at the server with a DNS A record. ${DNS_ONLY} ${CERTIFICATE} The address is then https://<your domain>:9443.`,
     'Create an access key in the dashboard and connect your tools.',
 ];
 

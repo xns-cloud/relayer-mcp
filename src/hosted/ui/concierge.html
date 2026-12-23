@@ -96,14 +96,20 @@
     window.parent.postMessage({ jsonrpc: '2.0', method: method, params: params }, '*');
   }
 
+  // A host can also refuse with an ordinary answer that carries isError.
+  function accepted(result) {
+    if (result && result.isError) throw new Error('the app refused it');
+    return result;
+  }
+
   // Puts a line in the chat as if the person typed it, so Claude takes the next step.
   function say(text) {
-    return request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] });
+    return request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] }).then(accepted);
   }
 
   function openLink(url) {
     if (typeof url !== 'string' || url.indexOf('https://') !== 0) return Promise.reject(new Error('not an https link'));
-    return request('ui/open-link', { url: url });
+    return request('ui/open-link', { url: url }).then(accepted);
   }
 
   // Calls one of this connector's own tools straight from the page; no chat line is involved.
@@ -180,8 +186,13 @@
   }
 
   function linkButton(label, url, className) {
+    let presses = 0;
     const button = el('button', { class: className || 'quiet', text: label, onclick: function () {
-      openLink(url).then(function () { clearNote(button); }, function (err) { showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks')); });
+      const press = ++presses;
+      openLink(url).then(function () { clearNote(button); }, function (err) {
+        // Only the newest press reports, so an old failure cannot follow a link that opened.
+        if (press === presses) showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks'));
+      });
     } });
     return button;
   }
@@ -194,17 +205,20 @@
     return '(Host said: ' + reason + '; offers ' + capability + ': ' + offered + '.)';
   }
 
+  // Takes away the note under this button, and the one at the top of the page.
+  function clearNote(button) {
+    [button.nextElementSibling, document.getElementById('app').firstChild].forEach(function (old) {
+      if (old && old.classList && old.classList.contains('note')) old.remove();
+    });
+  }
+
   // Shows the note right under the button that failed, where the person is looking. If the page
   // was redrawn while the request was out, the button is gone, so the note goes at the top instead.
-  function clearNote(button) {
-    const old = button.nextElementSibling;
-    if (old && old.classList.contains('note')) old.remove();
-  }
 
   function showNote(button, text) {
     const note = el('p', { class: 'muted note', text: text });
+    clearNote(button);
     if (document.contains(button)) {
-      clearNote(button);
       button.insertAdjacentElement('afterend', note);
     } else {
       const app = document.getElementById('app');

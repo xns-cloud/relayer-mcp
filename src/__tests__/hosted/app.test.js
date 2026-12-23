@@ -249,7 +249,8 @@ describe('hosted app', () => {
         expect(report.plans.map((plan) => plan.id)).toEqual(['twelve', 'six']);
         expect(report.plans.map((plan) => plan.name)).toEqual(['XNS Flow', 'XNS Hold']);
         expect(report.plans.map((plan) => plan.price)).toEqual(['$12.00 per TB per month', '$6.00 per TB per month']);
-        expect(report.plans[1].terms).toEqual(PRICING.six_dollar_plan.terms);
+        // How the free storage is counted is said once, in the list, in the console's own words.
+        expect(report.plans[1].terms).toEqual([...PRICING.six_dollar_plan.terms, 'The free 100 GB is counted as network storage (your data plus redundancy)']);
         expect(report.plans[1].fairUse).toBeUndefined();
         expect(report.plans[0].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
         expect(report.pricingVersion).toBe(PRICING.version);
