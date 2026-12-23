@@ -21,6 +21,7 @@ touch ${root}/curl-installed`);
     try {
         const r = spawnSync('bash', ['-c', line], { env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, encoding: 'utf8' });
         expect({ line, status: r.status, stderr: r.stderr }).toEqual({ line, status: 0, stderr: '' });
+        expect(fs.existsSync(path.join(root, 'curl-installed'))).toBe(true);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
