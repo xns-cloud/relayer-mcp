@@ -5,6 +5,7 @@ const { AccountServiceError } = require('../consoleClient');
 const { jsonResult, failureResult, ACCOUNT_SETUP } = require('./results');
 const { shapeAccount, UNEXPECTED_ANSWER } = require('./accountShape');
 const { loadData } = require('./estimateStorageCost');
+const { chained } = require('./getRelayerSetupBundle');
 const { PAGE_META } = require('../concierge');
 
 const TOOL_NAME = 'set_up_xns_account';
@@ -18,27 +19,54 @@ const RELAYER_OPTIONS = [
     {
         id: 'this_computer',
         where: 'The computer you are working on.',
-        needs: 'Docker Engine with the compose plugin.',
+        needs: 'Mac, Windows or Linux. The steps cover Docker too.',
         fits: 'Trying XNS, or apps that run on the same machine.',
         setupTarget: 'local',
     },
     {
         id: 'existing_server',
         where: 'A server or always-on machine you already have.',
-        needs: 'Docker Engine with the compose plugin.',
+        needs: 'One command on Ubuntu or Debian; Docker on anything else.',
         fits: 'Backup tools and apps on your own network.',
         setupTarget: 'local',
     },
     {
         id: 'new_cloud_server',
         where: 'A new cloud server.',
-        needs: 'A fresh Ubuntu 24.04 server that accepts cloud-init user-data.',
+        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it. Add a domain you own for an https address.',
         fits: 'Agents and pipelines that run in the cloud and need an https S3 address.',
         setupTarget: 'cloud',
     },
 ];
 
-const CLI_PLATFORMS = ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64'];
+function unixCli(system, platform) {
+    return {
+        system,
+        commands: chained([
+            `curl -fL -o xns ${CLI_RELEASE_URL}/${platform}/xns`,
+            // install makes root the owner, so only root can change the program later.
+            'sudo mkdir -p /usr/local/bin && sudo install -m 755 xns /usr/local/bin/xns && rm xns',
+        ]),
+    };
+}
+
+const CLI_INSTALL = [
+    unixCli('Linux', 'linux-amd64'),
+    unixCli('Linux on ARM', 'linux-arm64'),
+    unixCli('Mac with Apple silicon', 'darwin-arm64'),
+    unixCli('Mac with Intel', 'darwin-amd64'),
+    // Windows keeps this folder on every user's PATH, so xns runs from anywhere.
+    { system: 'Windows (PowerShell)', commands: [
+        `curl.exe -fL -o "$env:TEMP\\xns.exe" ${CLI_RELEASE_URL}/windows-amd64/xns.exe`,
+        'if ($?) { move -Force "$env:TEMP\\xns.exe" "$env:LOCALAPPDATA\\Microsoft\\WindowsApps\\xns.exe" }',
+    ] },
+];
+
+// Every new account that starts on XNS Hold gets this (Ken, 2026-12-22, and the console's
+// sign-up promotion). It is not in pricing.json, so it is said here.
+const HOLD_START = 'New accounts start with 100 GB free for 90 days, no card needed';
+// The console's own words for how it counts the free storage (Home.vue, AccountCharges.vue).
+const FREE_COUNTED = 'The free 100 GB is counted as network storage (your data plus redundancy)';
 
 // Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
 // the two tools cannot disagree.
@@ -57,7 +85,13 @@ function planFrom(id, entry) {
 }
 
 function plansFrom(pricing) {
-    return [planFrom('twelve', pricing.twelve_dollar_plan), planFrom('six', pricing.six_dollar_plan)];
+    const hold = planFrom('six', pricing.six_dollar_plan);
+    const price = String(pricing.six_dollar_plan.priceSpecification.price).replace(/\.00$/, '');
+    return [planFrom('twelve', pricing.twelve_dollar_plan), {
+        ...hold,
+        start: `${HOLD_START}. After that, add a card and pay $${price} per TB a month`,
+        terms: [...hold.terms, FREE_COUNTED],
+    }];
 }
 
 function relayerStep(location) {
@@ -67,7 +101,7 @@ function relayerStep(location) {
         why: 'The Relayer is a gateway you run, and it is your S3 address. Your files go from it straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
         options,
         how: 'get_relayer_setup_bundle returns the ready-to-paste setup: pass the setupTarget of the option you pick as its target.',
-        after: 'Open the Relayer dashboard on port 8888 of that machine, sign in with your XNS account and claim the Relayer.',
+        after: 'Open the Relayer dashboard on port 8888 of that machine (over SSH when it has a public address; the setup text has the command), sign in with your XNS account and claim the Relayer.',
     };
 }
 
@@ -94,6 +128,7 @@ function accountReport(data, consoleUrl) {
         created,
         summary,
         accounts: data.accounts.map(shapeAccount),
+        console: consoleUrl,
         manage: `Billing and payment details are in the XNS console: ${consoleUrl}. To change plan, open a support ticket there.`,
     };
 }
@@ -112,14 +147,17 @@ function buildSteps(location) {
             cli: {
                 what: 'xns is the XNS command-line tool: copy, list, sync and remove objects, and make share links.',
                 download: `${CLI_RELEASE_URL}/<platform>/xns (xns.exe on Windows), with a .sha256 checksum file beside it.`,
-                platforms: CLI_PLATFORMS,
+                install: CLI_INSTALL,
+                signIn: 'Put your access key in place of YOUR_ACCESS_KEY. It asks for the secret key next.',
                 firstCommands: [
-                    'xns auth login --endpoint <your Relayer address> --access-key <your access key>',
+                    'xns auth login --endpoint http://localhost:9000 --access-key YOUR_ACCESS_KEY',
                     'xns mb s3://my-bucket',
-                    'xns cp ./file.txt s3://my-bucket/',
+                    'echo "Hello from XNS" > hello.txt',
+                    'xns cp ./hello.txt s3://my-bucket/',
                     'xns ls s3://my-bucket/',
                 ],
             },
+            address: 'http://localhost:9000 is the address on the Relayer\'s own machine, and on your computer while the SSH connection from the setup steps is open. From others on the same network, use http://<its address>:9000. With a domain, use your https address.',
             otherApps: 'Any S3 tool works with the same address and keys: boto3, the AWS SDKs and CLI, and rclone.',
         },
     ];

@@ -46,8 +46,28 @@
   .status { border-left: 4px solid var(--good); padding: 8px 12px; background: var(--card); border-radius: 6px; margin: 10px 0; }
   .step { display: inline-block; min-width: 22px; height: 22px; border-radius: 11px; text-align: center;
           background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 700; margin-right: 8px; }
+  .hero { font-size: 26px; line-height: 1.2; letter-spacing: -0.01em; margin: 6px 0 8px; }
+  .compare { display: grid; gap: 10px; margin: 0 0 8px; }
+  .compare-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+  .compare-top strong { font-variant-numeric: tabular-nums; }
+  .bar { height: 10px; border-radius: 5px; background: var(--muted); opacity: 0.45; margin-top: 3px; }
+  .ours .bar { background: var(--accent); opacity: 1; }
+  .ours .compare-top { color: var(--accent); font-weight: 700; }
+  .small { font-size: 13px; }
+  .grid + p, .row + p { margin-top: 12px; }
+  .card.best { border: 2px solid var(--accent); }
+  .start { color: var(--good); font-weight: 600; }
+  .card .actions button { white-space: nowrap; }
+  .card .actions button:not(.link) { padding: 8px 10px; }
+  .gap, .way + .way, .way + h3, .code + h3 { margin-top: 18px; }
+  ol { margin: 6px 0 4px; padding-left: 22px; }
+  button.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 400; text-decoration: underline; }
+  .code { position: relative; }
+  .code button { position: absolute; top: 6px; right: 6px; padding: 3px 10px; font-size: 12px; background: var(--bg); }
+  .code pre { padding-right: 76px; max-height: 340px; overflow-y: auto; }
   pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
-        overflow-x: auto; font: 13px/1.45 var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace); margin: 6px 0; }
+        white-space: pre-wrap; overflow-wrap: anywhere;
+        font: 13px/1.45 var(--font-mono, ui-monospace, "SFMono-Regular", Consolas, monospace); margin: 6px 0; }
   .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-top: 6px; }
   #app:empty::before { content: "Loading XNS..."; color: var(--muted); }
 </style>
@@ -76,14 +96,20 @@
     window.parent.postMessage({ jsonrpc: '2.0', method: method, params: params }, '*');
   }
 
+  // A host can also refuse with an ordinary answer that carries isError.
+  function accepted(result) {
+    if (result && result.isError) throw new Error('the app refused it');
+    return result;
+  }
+
   // Puts a line in the chat as if the person typed it, so Claude takes the next step.
   function say(text) {
-    return request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] });
+    return request('ui/message', { role: 'user', content: [{ type: 'text', text: text }] }).then(accepted);
   }
 
   function openLink(url) {
     if (typeof url !== 'string' || url.indexOf('https://') !== 0) return Promise.reject(new Error('not an https link'));
-    return request('ui/open-link', { url: url });
+    return request('ui/open-link', { url: url }).then(accepted);
   }
 
   // Calls one of this connector's own tools straight from the page; no chat line is involved.
@@ -106,6 +132,7 @@
       run().then(function () {
         button.disabled = false;
         button.textContent = label;
+        clearNote(button);
       }, function (err) {
         button.disabled = false;
         button.textContent = label;
@@ -121,7 +148,10 @@
   function chatButton(label, line, className) {
     const button = el('button', { text: label, class: className || '', onclick: function () {
       button.disabled = true;
-      say(line).then(function () { button.textContent = 'Sent to the chat'; }, function (err) {
+      say(line).then(function () {
+        button.textContent = 'Sent to the chat';
+        clearNote(button);
+      }, function (err) {
         button.disabled = false;
         showNote(button, 'That could not be sent. Type it in the chat instead: ' + line + ' ' + refusal(err, 'message'));
       });
@@ -129,9 +159,40 @@
     return button;
   }
 
-  function linkButton(label, url) {
-    const button = el('button', { class: 'quiet', text: label, onclick: function () {
-      openLink(url).catch(function (err) { showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks')); });
+  // Commands with a Copy button. A host may refuse the clipboard to an embedded page, so the older
+  // copy command is tried next; if both fail the text is left selected, ready to copy by hand.
+  function codeBlock(text) {
+    const pre = el('pre', { text: text });
+    const button = el('button', { class: 'quiet', text: 'Copy', onclick: function () {
+      copyText(text, pre).then(function (copied) {
+        if (!copied) {
+          showNote(pre, 'The text is selected. Press Ctrl+C, or Cmd+C on a Mac, to copy it.');
+          return;
+        }
+        clearNote(pre);
+        button.textContent = 'Copied';
+        setTimeout(function () { button.textContent = 'Copy'; }, 2000);
+      });
+    } });
+    return el('div', { class: 'code' }, [pre, button]);
+  }
+
+  function copyText(text, pre) {
+    const modern = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard'));
+    return modern.then(function () { return true; }, function () {
+      window.getSelection().selectAllChildren(pre);
+      return document.execCommand('copy');
+    });
+  }
+
+  function linkButton(label, url, className) {
+    let presses = 0;
+    const button = el('button', { class: className || 'quiet', text: label, onclick: function () {
+      const press = ++presses;
+      openLink(url).then(function () { clearNote(button); }, function (err) {
+        // Only the newest press reports, so an old failure cannot follow a link that opened.
+        if (press === presses) showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks'));
+      });
     } });
     return button;
   }
@@ -144,13 +205,20 @@
     return '(Host said: ' + reason + '; offers ' + capability + ': ' + offered + '.)';
   }
 
+  // Takes away the note under this button, and the one at the top of the page.
+  function clearNote(button) {
+    [button.nextElementSibling, document.getElementById('app').firstChild].forEach(function (old) {
+      if (old && old.classList && old.classList.contains('note')) old.remove();
+    });
+  }
+
   // Shows the note right under the button that failed, where the person is looking. If the page
   // was redrawn while the request was out, the button is gone, so the note goes at the top instead.
+
   function showNote(button, text) {
     const note = el('p', { class: 'muted note', text: text });
+    clearNote(button);
     if (document.contains(button)) {
-      const old = button.nextElementSibling;
-      if (old && old.classList.contains('note')) old.remove();
       button.insertAdjacentElement('afterend', note);
     } else {
       const app = document.getElementById('app');
@@ -213,39 +281,62 @@
   }
 
   // Only the plans the page knows get a start button, so an unknown plan never sends the wrong one.
-  function planShort(plan) {
-    if (plan.id === 'six') return '$6';
-    if (plan.id === 'twelve') return '$12';
-    return null;
+  function startLabel(plan) {
+    if (plan.id !== 'six' && plan.id !== 'twelve') return null;
+    return (plan.start ? 'Start free with ' : 'Start with ') + str(plan.name);
+  }
+
+  // One line per vendor with a bar as long as its price, ours first.
+  function comparisonParts(comparison) {
+    const rows = list(comparison && comparison.rows);
+    if (!rows.length) return [];
+    const highest = Math.max.apply(null, rows.map(function (r) { return Number(r.usdPerTb) || 0; }));
+    return [
+      el('h2', { text: str(comparison.title) }),
+      el('div', { class: 'compare' }, rows.map(function (r) {
+        const bar = el('div', { class: 'bar' });
+        bar.style.width = (highest > 0 ? 100 * (Number(r.usdPerTb) || 0) / highest : 0) + '%';
+        return el('div', { class: r.xns ? 'ours' : '' }, [
+          el('div', { class: 'compare-top' }, [
+            el('span', { text: str(r.name) }), el('strong', { text: str(r.price) }), el('span', { class: 'muted small', text: str(r.extra) }),
+          ]),
+          bar,
+        ]);
+      })),
+      el('p', { class: 'muted small', text: str(comparison.source) }),
+    ];
+  }
+
+  function planCard(plan) {
+    const label = startLabel(plan);
+    return el('div', { class: plan.id === 'twelve' ? 'card best' : 'card' }, [
+      el('h3', { text: str(plan.name) }),
+      el('div', { class: 'price', text: str(plan.price) }),
+      el('p', { class: 'muted', text: str(plan.fits) }),
+      plan.start ? el('p', { class: 'start', text: str(plan.start) }) : null,
+      el('ul', null, list(plan.terms).map(function (t) { return el('li', { text: str(t) }); })),
+      label ? el('div', { class: 'actions' }, [
+        stepButton(label, function () {
+          return callTool('set_up_xns_account', { plan: plan.id }).then(render);
+        }, plan.id === 'twelve' ? '' : 'quiet'),
+        plan.signUp ? linkButton('Sign up on the website', plan.signUp, 'link small') : null,
+      ]) : null,
+    ]);
   }
 
   function renderWelcome(data) {
-    const plans = list(data.plans).map(function (plan) {
-      return el('div', { class: 'card' }, [
-        el('h3', { text: str(plan.name) }),
-        el('div', { class: 'price', text: str(plan.price) }),
-        el('p', { class: 'muted', text: str(plan.fits) }),
-        el('ul', null, list(plan.terms).map(function (t) { return el('li', { text: str(t) }); })),
-        plan.fairUse ? el('p', { class: 'muted', text: str(plan.fairUse) }) : null,
-        planShort(plan) ? el('div', { class: 'actions' }, [
-          stepButton('Set up my account on the ' + planShort(plan) + ' plan', function () {
-            return callTool('set_up_xns_account', { plan: plan.id }).then(render);
-          }),
-          plan.signUp ? linkButton('Sign up on the XNS website', plan.signUp) : null,
-        ]) : null,
-      ]);
-    });
     return [
       el('div', { class: 'brand', text: 'XNS' }),
-      el('h1', { text: str(data.headline) }),
+      el('h1', { class: 'hero', text: str(data.headline) }),
       el('p', { class: 'muted', text: str(data.pitch) }),
+    ].concat(comparisonParts(data.comparison), noticeCards(data.messages), [
+      el('h2', { text: 'Pick a plan' }),
+      el('div', { class: 'grid' }, list(data.plans).map(planCard)),
+      data.terms ? el('p', { class: 'small' }, [linkButton('Terms of service', data.terms, 'link small')]) : null,
+      el('h2', { text: 'Why XNS' }),
       el('div', { class: 'grid' }, list(data.reasons).map(function (r) {
         return el('div', { class: 'card' }, [el('h3', { text: str(r.title) }), el('p', { text: str(r.text) })]);
       })),
-    ].concat(noticeCards(data.messages), [
-      el('h2', { text: 'Plans' }),
-      el('p', { class: 'muted', text: str(data.unit) }),
-      el('div', { class: 'grid' }, plans),
       el('h2', { text: 'Why an account?' }),
       el('p', { text: str(data.whyAccount) }),
       el('div', { class: 'row' }, [
@@ -254,6 +345,10 @@
       ]),
     ]);
   }
+
+  // Presses of "Show me the steps" are numbered, so a late answer never replaces a newer one.
+  let stepsAsked = 0;
+  let stepsShown = 0;
 
   function relayerCards(step, offerSetup) {
     return list(step.options).map(function (option) {
@@ -266,30 +361,53 @@
         el('div', { class: 'label', text: 'Needs' }),
         el('p', { text: str(option.needs) }),
         el('div', { class: 'actions' }, [
+          offerSetup ? chatButton('Have Claude set it up', 'Set up my XNS Relayer on ' + place + ' for me.') : null,
           stepButton('Show me the steps', function () {
+            const asked = ++stepsAsked;
             return callTool('get_relayer_setup_bundle', { target: option.setupTarget }).then(function (result) {
-              showRelayerSteps(where, result.structuredContent || {});
+              if (asked < stepsShown) return;
+              stepsShown = asked;
+              showRelayerSteps(where, result.structuredContent || {}, option.id === 'this_computer');
             });
           }, offerSetup ? 'quiet' : ''),
-          offerSetup ? chatButton('Have Claude set it up', 'Set up my XNS Relayer on ' + place + ' for me.') : null,
         ]),
       ]);
     });
   }
 
   // The steps for one Relayer option, shown under the cards so the person can copy them.
-  function showRelayerSteps(where, bundle) {
+  function showRelayerSteps(where, bundle, ownComputer) {
     const panel = document.getElementById('relayer-steps');
     if (!panel) return;
     const body = bundle.userData
-      ? [el('p', { text: 'Paste this into the new server\'s user-data field (' + str(bundle.format) + '):' }), el('pre', { text: str(bundle.userData) })]
-      : [el('pre', { text: list(bundle.steps).map(str).join('\n') })];
-    panel.replaceChildren.apply(panel, [el('h3', { text: 'Steps: ' + where })].concat(body, [
-      el('div', { class: 'label', text: 'Then' }),
+      ? [
+        el('p', { text: 'Create an Ubuntu 24.04 server at your cloud provider and paste this into its user-data field (some call it "cloud-init").' }),
+        el('p', { class: 'muted', text: str(bundle.before) }),
+        codeBlock(str(bundle.userData)),
+      ]
+      // What to do before starting is about servers, so it is left out for the person's own computer.
+      : [ownComputer ? null : el('p', { class: 'muted', text: str(bundle.before) })].concat(commandSets(bundle.ways)).filter(Boolean);
+    panel.replaceChildren.apply(panel, [el('h3', { text: where })].concat(body, [
+      el('h3', { text: 'Then' }),
       el('ol', null, list(bundle.nextSteps).map(function (s) { return el('li', { text: str(s) }); })),
     ]));
     panel.hidden = false;
     reportSize();
+    panel.scrollIntoView({ block: 'nearest' });
+  }
+
+  // One block of commands per system, each with its own Copy button.
+  function commandSets(sets) {
+    return list(sets).map(function (set) {
+      return el('div', { class: 'way' }, [
+        el('h3', { text: str(set.system) }),
+        set.intro ? el('p', { class: 'muted' }, [
+          document.createTextNode(str(set.intro) + ' '),
+          set.link ? linkButton(str(set.link.label), set.link.url, 'link') : null,
+        ]) : null,
+        codeBlock(list(set.commands).map(str).join('\n')),
+      ]);
+    });
   }
 
   function renderSetup(data) {
@@ -302,7 +420,7 @@
     const cli = tools.cli || {};
     return [
       el('div', { class: 'brand', text: 'XNS' }),
-      el('h1', { text: account.created ? 'Your XNS account is ready.' : 'You already have an XNS account.' }),
+      el('h1', { text: account.created ? 'Your XNS account is ready.' : 'Welcome back. Your XNS account is ready.' }),
       el('div', { class: 'status' }, [
         el('p', { text: str(account.summary) }),
         names.length ? el('p', { class: 'muted', text: 'Accounts: ' + names.join(', ') }) : null,
@@ -312,15 +430,27 @@
       el('p', { text: str(relayer.why) }),
       el('div', { class: 'grid' }, relayerCards(relayer, data.offerSetup === true)),
       el('div', { id: 'relayer-steps', class: 'panel', hidden: true }),
-      el('p', { class: 'muted', text: str(relayer.after) }),
       el('h2', null, [el('span', { class: 'step', text: '2' }), document.createTextNode('Connect your tools')]),
       el('p', { text: str(tools.keys) }),
+      el('p', { text: str(tools.otherApps) }),
       el('p', { text: str(cli.what) }),
-      el('pre', { text: list(cli.firstCommands).map(str).join('\n') }),
-      el('p', { class: 'muted', text: str(tools.otherApps) }),
+      el('button', { class: 'quiet', text: 'Get the xns command-line tool', onclick: function () {
+        const panel = document.getElementById('cli-install');
+        panel.hidden = !panel.hidden;
+        reportSize();
+      } }),
+      el('div', { id: 'cli-install', class: 'panel', hidden: true }, commandSets(cli.install)),
+      // Signing in asks for the secret key, so it is its own block: pasted together, the next
+      // command would be taken as the secret.
+      el('h3', { class: 'gap', text: 'Sign in with your access key' }),
+      el('p', { class: 'muted', text: str(cli.signIn) }),
+      codeBlock(str(cli.firstCommands && cli.firstCommands[0])),
+      el('p', { class: 'muted small', text: str(tools.address) }),
+      el('h3', { class: 'gap', text: 'Store your first file' }),
+      codeBlock(list(cli.firstCommands).slice(1).map(str).join('\n')),
       el('div', { class: 'row' }, [
+        account.console ? linkButton('Open the XNS console', account.console) : null,
         demo.link ? linkButton('Watch the demo', demo.link) : null,
-        chatButton('Get the xns command-line tool', 'How do I install the xns command-line tool on my computer?', 'quiet'),
       ]),
       el('p', { class: 'muted', text: str(account.manage) }),
     ]);
@@ -347,8 +477,10 @@
     reportSize();
   }
 
+  // The height of the content itself: the document's scroll height is never less than the frame, so
+  // a frame sized from it could only grow.
   function reportSize() {
-    notify('ui/notifications/size-changed', { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight });
+    notify('ui/notifications/size-changed', { width: document.documentElement.scrollWidth, height: Math.ceil(document.body.getBoundingClientRect().height) });
   }
 
   if (typeof ResizeObserver === 'function') new ResizeObserver(reportSize).observe(document.body);

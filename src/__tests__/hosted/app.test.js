@@ -249,7 +249,8 @@ describe('hosted app', () => {
         expect(report.plans.map((plan) => plan.id)).toEqual(['twelve', 'six']);
         expect(report.plans.map((plan) => plan.name)).toEqual(['XNS Flow', 'XNS Hold']);
         expect(report.plans.map((plan) => plan.price)).toEqual(['$12.00 per TB per month', '$6.00 per TB per month']);
-        expect(report.plans[1].terms).toEqual(PRICING.six_dollar_plan.terms);
+        // How the free storage is counted is said once, in the list, in the console's own words.
+        expect(report.plans[1].terms).toEqual([...PRICING.six_dollar_plan.terms, 'The free 100 GB is counted as network storage (your data plus redundancy)']);
         expect(report.plans[1].fairUse).toBeUndefined();
         expect(report.plans[0].fairUse).toBe(PRICING.twelve_dollar_plan.fair_use);
         expect(report.pricingVersion).toBe(PRICING.version);
@@ -258,6 +259,11 @@ describe('hosted app', () => {
         expect(report.steps[0].link).toBe('https://xns.tech/demo');
         expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
         expect(report.steps[2].cli.firstCommands[0]).toMatch(/^xns auth login /);
+        expect(report.steps[2].cli.signIn).toContain('secret key');
+        expect(report.steps[2].address).toContain(':9000');
+        expect(report.steps[2].cli.install.map((set) => set.commands[0].match(/release\/(\S+)/)[1])).toEqual([
+            'linux-amd64/xns', 'linux-arm64/xns', 'darwin-arm64/xns', 'darwin-amd64/xns', 'windows-amd64/xns.exe',
+        ]);
     });
 
     test('set_up_xns_account leaves an existing account as it is and says so', async () => {
