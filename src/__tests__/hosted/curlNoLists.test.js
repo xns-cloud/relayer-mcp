@@ -17,7 +17,7 @@ test('the "If curl is missing" command gets curl on a machine whose package list
     script('sudo', 'exec "$@"');
     script('apt-get', `if [ "$1" = update ]; then touch ${root}/lists; exit 0; fi
 if [ ! -e ${root}/lists ]; then echo "E: Unable to locate package curl" >&2; exit 100; fi
-touch ${root}/curl-installed`);
+case " $* " in *" curl "*) touch ${root}/curl-installed ;; esac`);
     try {
         const r = spawnSync('bash', ['-c', line], { env: { ...process.env, PATH: `${root}:${process.env.PATH}` }, encoding: 'utf8' });
         expect({ line, status: r.status, stderr: r.stderr }).toEqual({ line, status: 0, stderr: '' });
