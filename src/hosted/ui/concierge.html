@@ -142,7 +142,10 @@
   function chatButton(label, line, className) {
     const button = el('button', { text: label, class: className || '', onclick: function () {
       button.disabled = true;
-      say(line).then(function () { button.textContent = 'Sent to the chat'; }, function (err) {
+      say(line).then(function () {
+        button.textContent = 'Sent to the chat';
+        clearNote(button);
+      }, function (err) {
         button.disabled = false;
         showNote(button, 'That could not be sent. Type it in the chat instead: ' + line + ' ' + refusal(err, 'message'));
       });
@@ -160,6 +163,7 @@
           showNote(pre, 'The text is selected. Press Ctrl+C, or Cmd+C on a Mac, to copy it.');
           return;
         }
+        clearNote(pre);
         button.textContent = 'Copied';
         setTimeout(function () { button.textContent = 'Copy'; }, 2000);
       });
@@ -177,7 +181,7 @@
 
   function linkButton(label, url, className) {
     const button = el('button', { class: className || 'quiet', text: label, onclick: function () {
-      openLink(url).catch(function (err) { showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks')); });
+      openLink(url).then(function () { clearNote(button); }, function (err) { showNote(button, 'That link could not be opened: ' + url + ' ' + refusal(err, 'openLinks')); });
     } });
     return button;
   }

@@ -36,7 +36,7 @@ const LOCAL_NEXT_STEPS = [
     `Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), ${CLAIM}`,
     `For a server with a public address, keep ports 8888 and 9000 closed. Run ${TUNNEL} on your computer (stop any Relayer running there first), leave it running and open http://localhost:8888 there.`,
     'Your S3 address is then http://localhost:9000 on that machine, and http://<its address>:9000 from others on your network. Create an access key in the dashboard and connect your tools.',
-    'For https, use the dashboard\'s Certificates page. The https address is on port 9443.',
+    `For https, point a domain you own at that machine with a DNS record. ${DNS_ONLY} Then set the domain up on the dashboard's Certificates page. The https address is on port 9443.`,
 ];
 
 const CLOUD_NEXT_STEPS = [
@@ -66,7 +66,7 @@ function localWays() {
     return [
         {
             system: 'Ubuntu 24.04 or Debian 12',
-            intro: 'One command, run as your own user with sudo. Signed in as root? Switch to a user first: apt-get update && apt-get install -y sudo curl && { id xns || adduser xns; } && usermod -aG sudo xns && su - xns. If curl is missing, run sudo apt-get install -y curl. The command installs Docker if it is missing, adds your user to the docker group (which can control the whole machine), starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
+            intro: 'One command, run as your own user with sudo. Signed in as root? Switch to a user first: apt-get update && apt-get install -y sudo curl && { id xns || adduser xns; } && usermod -aG sudo xns && su - xns. If curl is missing, run sudo apt-get update && sudo apt-get install -y curl. The command installs Docker if it is missing, adds your user to the docker group (which can control the whole machine), starts the Relayer and tells you when the dashboard is up. If you use Claude Code on that machine, it also adds the XNS plugin there, and Node.js 24 if yours is older.',
             // Downloaded first: piped into sh, a failed download would look like a finished install.
             commands: [`curl -fsSL -o ~/install-xns.sh ${INSTALL_SCRIPT_URL} && sh ~/install-xns.sh`],
         },
@@ -89,7 +89,7 @@ function localWays() {
                 'cd $HOME\\xns-relayer',
                 // The full path makes this fail, and nothing start, when the folder could not be made.
                 `curl.exe -fsSL -o $HOME\\xns-relayer\\docker-compose.new ${QUICKSTART_COMPOSE_URL}`,
-                'if ($?) { move -Force docker-compose.new docker-compose.yml; docker compose up -d }',
+                'if ($?) { move -Force docker-compose.new docker-compose.yml -ErrorAction Stop; docker compose up -d }',
             ],
         },
         {
