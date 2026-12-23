@@ -92,7 +92,7 @@ describe('hosted concierge', () => {
         // Hosts that show no page still get the same facts as text.
         const text = result.content[0].text;
         expect(text).toContain('XNS Hold, $6.00 per TB per month');
-        expect(text).toContain('New accounts start with 100 GB free, no card needed');
+        expect(text).toContain('New accounts start with 100 GB free for 90 days, no card needed. Add a card to continue after that');
         // The price is in the first line, and the comparison leads with ours.
         expect(text.split('\n')[0]).toContain('unlimited free downloads. $12 per TB a month.');
         expect(welcome.comparison.rows[0]).toMatchObject({ name: 'XNS Flow', price: '$12.00', xns: true });

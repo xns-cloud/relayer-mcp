@@ -7,7 +7,8 @@ All of this is in the hosted connector.
 ### Added
 
 - The welcome page and its text answer open with the price and what 1 TB costs for a month at
-  Cloudflare R2, Tigris and Amazon S3. XNS Hold shows its 100 GB free start.
+  Cloudflare R2, Tigris and Amazon S3. XNS Hold shows its free start: 100 GB
+  for 90 days, no card needed.
 - `get_relayer_setup_bundle` with target `local` returns one set of commands per system: the
   one-command installer for Ubuntu 24.04 and Debian 12, and a block to paste for Mac, Windows and
   other Linux. Mac and Windows use the quickstart compose file, which mounts nothing from the host.

@@ -62,9 +62,9 @@ const CLI_INSTALL = [
     ] },
 ];
 
-// Every new account that starts on XNS Hold gets this (xns.tech/tos section 11.1, and the console's
+// Every new account that starts on XNS Hold gets this (Ken, 2026-12-22, and the console's
 // sign-up promotion). It is not in pricing.json, so it is said here.
-const HOLD_START = 'New accounts start with 100 GB free, no card needed';
+const HOLD_START = 'New accounts start with 100 GB free for 90 days, no card needed. Add a card to continue after that';
 
 // Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
 // the two tools cannot disagree.
