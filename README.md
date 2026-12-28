@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/@xns-cloud/relayer-mcp)](./LICENSE)
 [![node](https://img.shields.io/node/v/@xns-cloud/relayer-mcp)](https://nodejs.org/)
 
-S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant. This is the MCP server for [XNS](https://xns.tech). Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
+Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free. This is the MCP server for [XNS](https://xns.tech). Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
 
 In Claude, use two plugins: `xns-relayer` registers this server and `xns-storage` adds the step-by-step skills. In Claude Code, run:
 

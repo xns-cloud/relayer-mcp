@@ -40,7 +40,7 @@ module.exports = function registerStartRegistration(server, options = {}) {
             title: 'Start registration',
             description: 'Get the browser registration URL for creating a new XNS account. The user opens this URL in a browser to sign up via Keycloak — the agent never touches credentials. After signing up, use check_email_verified to poll for email verification. XNS has two plans, XNS Flow and XNS Hold: ask the user which one they want, then pass plan: "six" or plan: "twelve".',
             inputSchema: {
-                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked; ask, do not choose for them. "six": XNS Hold, with a 100 GB free tier. "twelve": XNS Flow, with unlimited downloads, no request fees and no free tier.'),
+                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked; ask, do not choose for them. "twelve": XNS Flow, with unlimited downloads, no request fees and no free tier. "six": XNS Hold, with a 100 GB free tier.'),
             },
             annotations: {
                 readOnlyHint: true,

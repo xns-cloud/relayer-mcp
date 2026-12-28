@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "tech.xns/relayer",
-  "description": "S3-compatible cloud object storage from XNS: $6 or $12 per TB a month, set up by your AI assistant.",
+  "description": "Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free.",
   "websiteUrl": "https://xns.tech",
   "repository": {
     "url": "https://github.com/xns-cloud/relayer-mcp",
     "source": "github"
   },
-  "version": "0.23.1",
+  "version": "0.23.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@xns-cloud/relayer-mcp",
-      "version": "0.23.1",
+      "version": "0.23.2",
       "transport": {
         "type": "stdio"
       },

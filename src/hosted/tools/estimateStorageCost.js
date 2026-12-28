@@ -192,7 +192,7 @@ module.exports = function registerEstimateStorageCost(server, options = {}) {
         'estimate_storage_cost',
         {
             title: 'Estimate storage cost',
-            description: 'Work out the monthly cost of storing a given amount of data on each XNS plan ($6 or $12 per TB, 1 TB = 1024 GB), with the download allowance, and the same load at other cloud storage vendors on their list prices. Needs no sign-in data.',
+            description: 'Work out the monthly cost of storing a given amount of data on XNS Flow ($12 per TB) and XNS Hold ($6 per TB), at 1 TB = 1024 GB, with the download allowance, and the same load at other cloud storage vendors on their list prices. Needs no sign-in data.',
             inputSchema: {
                 terabytes: z.number().positive().max(MAX_TB).describe('Data stored, in TB (1 TB = 1024 GB). Fractions are fine, for example 0.5.'),
                 downloads_terabytes_per_month: z.number().min(0).max(MAX_TB).optional().describe('Data downloaded each month, in TB. Defaults to the same as the amount stored.'),

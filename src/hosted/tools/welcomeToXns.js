@@ -67,7 +67,7 @@ module.exports = function registerWelcomeToXns(server, options = {}) {
         TOOL_NAME,
         {
             title: TITLE,
-            description: 'Show the XNS welcome page: what XNS storage is, the plans and prices, what 1 TB costs at other storage vendors, why an account is needed, and the link to the demo. Call this first when someone asks about XNS or how to get started. Needs no sign-in and changes nothing.',
+            description: 'Show the XNS welcome page: what XNS, cloud storage for AI and agentic systems, is for, the plans and prices, what 1 TB costs at other storage vendors, why an account is needed, and the link to the demo. Call this first when someone asks about XNS or how to get started. Needs no sign-in and changes nothing.',
             inputSchema: {},
             annotations: { ...READ_ONLY_CLOSED, title: TITLE },
             _meta: PAGE_META,
@@ -75,8 +75,8 @@ module.exports = function registerWelcomeToXns(server, options = {}) {
         async () => {
             const welcome = {
                 view: 'welcome',
-                headline: `Cloud storage with unlimited free downloads. $${String(pricing.price_per_tb_twelve).replace(/\.00$/, '')} per TB a month.`,
-                pitch: 'S3-compatible, with no request fees on XNS Flow. Your agents, apps and backups connect the way they already do.',
+                headline: `Cloud storage for AI, with unlimited free downloads. $${String(pricing.price_per_tb_twelve).replace(/\.00$/, '')} per TB a month.`,
+                pitch: 'Your agents and models read all day, and on XNS Flow every read is free, with no request fees. It is S3-compatible, so your apps and backups connect the way they already do.',
                 comparison: comparison(data),
                 reasons: REASONS,
                 plans,

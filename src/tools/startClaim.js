@@ -43,7 +43,7 @@ module.exports = function registerStartClaim(server, options = {}) {
             title: 'Start claim',
             description: 'Start a claim session to link this Relayer installation to an XNS account. Returns a claim URL that the user must open in a browser to complete the claim. The claim has an expiration time. After calling this, use check_claim_status to monitor claim progress.',
             inputSchema: {
-                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked for a new account, the same value as at sign-up; ask, do not choose for them. "six": XNS Hold, with a 100 GB free tier. "twelve": XNS Flow, with unlimited downloads, no request fees and no free tier. It does not change an existing account\'s plan.'),
+                plan: z.enum([SIX_PLAN, TWELVE_PLAN]).optional().describe('The plan the user picked for a new account, the same value as at sign-up; ask, do not choose for them. "twelve": XNS Flow, with unlimited downloads, no request fees and no free tier. "six": XNS Hold, with a 100 GB free tier. It does not change an existing account\'s plan.'),
             },
             annotations: {
                 readOnlyHint: false,
