@@ -56,7 +56,8 @@ describe('hosted concierge', () => {
 
     test('the server names itself XNS in capitals', async () => {
         const result = await offering.call('initialize', INITIALIZE);
-        expect(result.serverInfo.title).toBe('XNS');
+        expect(result.serverInfo.title).toBe('XNS Cloud Storage');
+        expect(result.serverInfo.name).toBe('tech.xns/cloud-storage');
     });
 
     test('the instructions tell Claude to lead, and to offer the Relayer setup only when the setting is on', async () => {

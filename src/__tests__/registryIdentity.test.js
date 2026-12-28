@@ -33,6 +33,7 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
     test('mcpName is the immutable registry name and matches server.json name', () => {
         expect(pkg.mcpName).toBe(IMMUTABLE_MCP_NAME);
         expect(serverJson.name).toBe(IMMUTABLE_MCP_NAME);
+        expect(serverJson.title).toBe('XNS Relayer MCP');
     });
 
     // E-A2 CONTRACT-1: the file-level chain above says nothing about what the
@@ -41,6 +42,7 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
     test('the running server announces the immutable registry name', () => {
         const { server } = require('../index');
         expect(server.server._serverInfo.name).toBe(IMMUTABLE_MCP_NAME);
+        expect(server.server._serverInfo.title).toBe('XNS Relayer MCP');
         expect(server.server._serverInfo.version).toBe(pkg.version);
     });
 

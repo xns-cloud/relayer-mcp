@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/@xns-cloud/relayer-mcp)](./LICENSE)
 [![node](https://img.shields.io/node/v/@xns-cloud/relayer-mcp)](https://nodejs.org/)
 
-Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free. This is the MCP server for [XNS](https://xns.tech). Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
+Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free. This is the XNS Relayer MCP, the MCP server for [XNS](https://xns.tech) that runs on your own machine. Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
 
 In Claude, use two plugins: `xns-relayer` registers this server and `xns-storage` adds the step-by-step skills. In Claude Code, run:
 
@@ -255,9 +255,10 @@ The short version:
 - **Credentials stay on your network.** `verify_storage` runs the Relayer host you pass through an allowlist (`localhost`, loopback, RFC 1918, `*.local`) before sending a token, and `setup_cli_credentials` takes no URL and sends its token only to the server's own Relayer UI. `check_relayer_health` sends plain HTTP health probes, with no credentials, to the Docker host or the `host` you pass, which is not limited to private addresses, `install_relayer` downloads a `compose_url` override only from https on `releases.xns.tech`, a `file://` URL, or a loopback, private-network or `.local` host, and the S3 test in `verify_storage` goes to the `endpoint` you pass (requests are signed, so the secret key is never sent). Otherwise the public hosts contacted are the three XNS services `auth.xns.tech`, `console.xns.tech` and `releases.xns.tech`, and Docker Hub for the `prom/node-exporter` image that an install pulls.
 - **Your stored objects never pass through it.** The Relayer you host handles your data directly.
 
-## Hosted connector (source only)
+## XNS Cloud Storage for Claude (source only)
 
-`src/hosted/` is a second entry point, `node src/hosted/index.js`, that serves seven tools over
+`src/hosted/` is a different server, the connector XNS runs at `https://mcp.xns.tech/mcp` so that Claude can
+set up XNS storage from the chat. It is a second entry point, `node src/hosted/index.js`, that serves seven tools over
 stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension. Build it
 with `Dockerfile.hosted`.
 
