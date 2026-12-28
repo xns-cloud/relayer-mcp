@@ -56,6 +56,8 @@ describe('server introduction over stdio', () => {
         expect(instructions).toContain('XNS Flow: $12.00 per TB per month (1 TB = 1024 GB).');
         expect(instructions).toContain('Start with check_prerequisites. Before the user opens the sign-up link, explain both plans and ask which one they want, unless they have already said; do not choose for them. Pass their answer, plan: "six" or plan: "twelve", to both start_registration and start_claim, even when a skill\'s steps do not mention it. XNS Flow has no free tier: if the claim page shows "Payment method required", the user adds a card, then returns to the claim page. Before a user with an existing free-tier account adds one, tell them it changes their plan.');
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
+        // Claude Code cuts the instructions here; the card warning must arrive whole.
+        expect(instructions.slice(0, 2048)).toContain('tell them it changes their plan.');
         expect(instructions).toContain('xns-storage');
         expect(instructions).toContain('set-up-xns-storage');
         expect(instructions).toContain('use-xns-storage');

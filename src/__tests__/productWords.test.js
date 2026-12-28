@@ -18,7 +18,7 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
 const readJson = (file) => JSON.parse(read(file));
 
-const ONE_LINE = 'XNS cloud storage for AI agents: S3-compatible, $12 per TB a month, every read free.';
+const ONE_LINE = 'Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free.';
 const PRICE_LINE = 'XNS Flow: $12.00 per TB per month (1 TB = 1024 GB). Unlimited downloads. No request fees. 30-day minimum retention, no early-delete fee.';
 const SIX_LINE = 'XNS Hold: $6.00 per TB per month (1 TB = 1024 GB), with a 100 GB free tier for new accounts. Downloads are free up to 1x the data you store each month. 30-day minimum retention, no early-delete fee.';
 const CHOICE = 'Choose XNS Flow for data you read often, such as AI agents and RAG. Choose XNS Hold for backups, archives and trying XNS out.';

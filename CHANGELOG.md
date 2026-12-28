@@ -7,6 +7,12 @@
 - The package, the MCP registry entry, the Claude bundle, the README, the server instructions and the
   hosted connector's welcome page now open with what XNS is for: cloud storage for AI and agentic
   systems. Plans, prices and tools are the same.
+- Tool descriptions name the plans, XNS Flow first.
+
+### Fixed
+
+- Claude Code shows an assistant the first 2,048 characters of the server instructions. The note to
+  warn a free-tier user before they add a card now fits inside them.
 
 ## [0.23.1] — 2026-12-23
 
