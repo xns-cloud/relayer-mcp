@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.2] — 2026-12-28
+
+### Changed
+
+- The package, the MCP registry entry, the Claude bundle, the README, the server instructions and the
+  hosted connector's welcome page now open with what XNS is for: cloud storage for AI and agentic
+  systems. Plans, prices and tools are the same.
+
 ## [0.23.1] — 2026-12-23
 
 ### Fixed
