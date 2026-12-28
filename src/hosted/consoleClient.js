@@ -59,7 +59,7 @@ function createConsoleClient({ baseUrl, fetchImpl = fetch, logFailure = () => {}
         }
         if (response.status !== 200) discardBody(response);
         if (response.status === 401 || response.status === 403) {
-            throw new AccountServiceError('The XNS account service did not accept this sign-in. Disconnect and reconnect XNS Cloud Storage, then try again.', response.status);
+            throw new AccountServiceError('The XNS account service did not accept this sign-in. Disconnect and reconnect the XNS Cloud Storage connector (mcp.xns.tech), then try again.', response.status);
         }
         if (response.status !== 200) {
             throw new AccountServiceError(`The XNS account service answered with status ${response.status}. Try again later.`, response.status);

@@ -13,6 +13,7 @@ const pkg = require('../../package.json');
 
 // DECISION: a name of its own, so an app that has both servers can tell this one from the XNS
 // Relayer MCP, which keeps the registry name in package.json.
+// hosted/package.json carries the same name.
 const SERVER_NAME = 'tech.xns/cloud-storage';
 const SERVER_TITLE = 'XNS Cloud Storage';
 
