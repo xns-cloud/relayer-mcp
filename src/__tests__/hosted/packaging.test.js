@@ -53,7 +53,7 @@ describe('hosted code stays out of the published packages', () => {
         expect(hosted.dependencies.express).toBeDefined();
         expect(hosted.dependencies['@modelcontextprotocol/sdk']).toBeDefined();
         expect(hosted.version).toBe(pkg.version);
-        expect(hosted.mcpName).toBe(pkg.mcpName);
+        expect(hosted.mcpName).toBe('tech.xns/cloud-storage');
         for (const name of ['express', 'jose']) {
             expect(pkg.dependencies[name]).toBeUndefined();
             expect((pkg.devDependencies || {})[name]).toBeUndefined();

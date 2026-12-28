@@ -77,11 +77,11 @@ describe('product words', () => {
         expect(read('README.md').split('\n')[6].startsWith(`${ONE_LINE} `)).toBe(true);
     });
 
-    test('the bundle is named XNS Cloud Storage and its long description opens with what XNS is and costs', () => {
+    test('the bundle is named XNS Relayer MCP and its long description opens with what XNS is and costs', () => {
         const manifest = readJson('manifest.json');
         const paragraphs = manifest.long_description.split('\n\n');
 
-        expect(manifest.display_name).toBe('XNS Cloud Storage');
+        expect(manifest.display_name).toBe('XNS Relayer MCP');
         expect(manifest.long_description.startsWith(OPENING)).toBe(true);
         expect(paragraphs[1]).toBe("The server runs locally on your machine and talks to your Relayer on this machine or your private network by default. A Relayer on a cloud server needs an https address, and plain http to a public address is refused by design. Sign-in happens in your browser against XNS's identity service; the agent never sees your password.");
     });

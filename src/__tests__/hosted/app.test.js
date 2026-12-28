@@ -99,7 +99,7 @@ describe('hosted app', () => {
                 authorization_servers: [ISSUER],
                 bearer_methods_supported: ['header'],
                 scopes_supported: ['openid'],
-                resource_name: 'XNS',
+                resource_name: 'XNS Cloud Storage',
                 resource_documentation: 'https://docs.example.test/readme',
             });
         }

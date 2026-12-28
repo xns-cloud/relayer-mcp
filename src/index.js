@@ -21,6 +21,7 @@ const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio
 // XNS is and which tool to run first before it lists the tools.
 const server = new McpServer({
     name: require('../package.json').mcpName,
+    title: 'XNS Relayer MCP',
     version: require('../package.json').version,
 }, { instructions: require('./lib/serverInstructions') });
 

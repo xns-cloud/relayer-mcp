@@ -8,6 +8,11 @@
   hosted connector's welcome page now open with what XNS is for: cloud storage for AI and agentic
   systems. Plans, prices and tools are the same.
 - Tool descriptions name the plans, XNS Flow first.
+- Each server has one name. The one that runs on your machine is XNS Relayer MCP: the Claude bundle
+  was called XNS Cloud Storage, and the server and its registry entry now carry the title. The one XNS
+  hosts for Claude is XNS Cloud Storage: it was called XNS, and it now reports its own server name,
+  `tech.xns/cloud-storage`. The npm package, the registry name `tech.xns/relayer` and every install
+  command stay the same.
 
 ### Fixed
 

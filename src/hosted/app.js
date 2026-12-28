@@ -11,6 +11,12 @@ const { failureResult } = require('./tools/results');
 const { buildInstructions, loadPage, registerConciergePage } = require('./concierge');
 const pkg = require('../../package.json');
 
+// DECISION: a name of its own, so an app that has both servers can tell this one from the XNS
+// Relayer MCP, which keeps the registry name in package.json.
+// hosted/package.json carries the same name.
+const SERVER_NAME = 'tech.xns/cloud-storage';
+const SERVER_TITLE = 'XNS Cloud Storage';
+
 const MAX_BODY = '256kb';
 const TOOL_MODULES = [
     require('./tools/welcomeToXns'),
@@ -129,7 +135,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
         authorization_servers: [config.issuer],
         bearer_methods_supported: ['header'],
         scopes_supported: ['openid'],
-        resource_name: 'XNS',
+        resource_name: SERVER_TITLE,
         resource_documentation: config.docsUrl,
     };
 
@@ -144,7 +150,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     const instructions = buildInstructions({ offerSetup });
 
     function buildServer(meta) {
-        const server = new McpServer({ name: pkg.mcpName, title: 'XNS', version: pkg.version }, { instructions });
+        const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: pkg.version }, { instructions });
         const registrar = instrument(server, meta, logFailure);
         const toolContext = { consoleClient, messages, consoleUrl: config.consoleBaseUrl, offerSetup, ...toolOptions };
         for (const register of TOOL_MODULES) register(registrar, toolContext);
