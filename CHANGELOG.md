@@ -18,6 +18,7 @@
 
 - Claude Code shows an assistant the first 2,048 characters of the server instructions. The note to
   warn a free-tier user before they add a card now fits inside them.
+- The README's privacy summary says what the file tools do with your files, as `PRIVACY.md` already did.
 
 ## [0.23.1] — 2026-12-23
 
