@@ -44,6 +44,7 @@ const CLOUD_NEXT_STEPS = [
     'In your provider\'s firewall, open port 22 to your own address, and ports 80 and 443 to everyone if you set a domain. Keep the other ports closed.',
     `If you set a domain, add a DNS A record that points it to the server's address. ${DNS_ONLY}`,
     `Give the server a few minutes to install. Then run ${TUNNEL} on your computer (stop any Relayer running there first), leave it running, open http://localhost:8888, ${CLAIM}`,
+    'If the dashboard does not open, see how the install went on the server: sudo tail -n 50 /var/log/cloud-init-output.log',
     'With a domain, your S3 address is https://<your domain>. Without one, it is http://localhost:9000, on the server itself and on your computer while that SSH connection is open.',
     `To add https later, point a domain you own at the server with a DNS A record. ${DNS_ONLY} ${CERTIFICATE} The address is then https://<your domain>:9443.`,
     'Create an access key in the dashboard and connect your tools.',

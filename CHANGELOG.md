@@ -4,9 +4,13 @@
 
 ### Changed
 
-- The hosted connector recommends a Relayer on a server that stays on, so agents can reach it any time.
+- The hosted connector recommends a server that stays on for agents, with a domain so agents elsewhere can reach it.
   The setup page and `set_up_xns_account` list a new cloud server first, then a server you already have,
-  then the computer you are working on. The setup steps for each are the same.
+  then the computer you are working on.
+- Claude's offer to set up the Relayer follows the place you chose: text to paste for a new cloud server, commands on
+  a machine it can run them on.
+- The sign-in step says to use your https address when you have a domain, and the cloud server steps say where to read
+  the install log if the dashboard does not open.
 
 ## [0.23.2] — 2026-12-28
 

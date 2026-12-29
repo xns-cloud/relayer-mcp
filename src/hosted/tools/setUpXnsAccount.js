@@ -20,7 +20,7 @@ const RELAYER_OPTIONS = [
     {
         id: 'new_cloud_server',
         where: 'A new cloud server.',
-        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it. Add a domain you own for an https address.',
+        needs: 'A new Ubuntu 24.04 server from your cloud provider. You paste one block of text when you create it. Add a domain you own for an https address.',
         fits: 'Agents and pipelines. It stays on, and with a domain they reach it over https from anywhere.',
         setupTarget: 'cloud',
     },
@@ -149,7 +149,7 @@ function buildSteps(location) {
                 what: 'xns is the XNS command-line tool: copy, list, sync and remove objects, and make share links.',
                 download: `${CLI_RELEASE_URL}/<platform>/xns (xns.exe on Windows), with a .sha256 checksum file beside it.`,
                 install: CLI_INSTALL,
-                signIn: 'Put your access key in place of YOUR_ACCESS_KEY. It asks for the secret key next.',
+                signIn: 'Put your access key in place of YOUR_ACCESS_KEY. With a domain, put your https address in place of http://localhost:9000. It asks for the secret key next.',
                 firstCommands: [
                     'xns auth login --endpoint http://localhost:9000 --access-key YOUR_ACCESS_KEY',
                     'xns mb s3://my-bucket',

@@ -67,12 +67,14 @@ describe('hosted concierge', () => {
             expect(text).toContain('call welcome_to_xns first');
             expect(text).toContain('Never run a command on the person\'s computer without their yes.');
             expect(text).toContain('the S3 address answers after that');
-            expect(text).toContain('Recommend a server that stays on, so agents can reach it any time');
+            expect(text).toContain('For agents, recommend a server that stays on');
             // Claude Code cuts server instructions at 2 KB, and the rules come last.
             expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
         }
         expect(on).toContain('Offer to set the Relayer up for them');
         expect(on).toContain('run them only after they say yes');
+        // The commands go on the machine the person chose, never on the laptop in its place.
+        expect(on).toContain('If you can run commands on the machine they chose');
         expect(off).not.toContain('Offer to set the Relayer up for them');
         expect(off).toContain('walk them through running them');
     });
