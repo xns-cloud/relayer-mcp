@@ -273,7 +273,7 @@ describe('hosted app', () => {
         const report = JSON.parse(result.content[0].text);
         expect(report.account.created).toBe(false);
         expect(report.account.summary).toMatch(/already had an XNS storage account/);
-        expect(report.steps[1].options.map((option) => option.id)).toEqual(['this_computer', 'existing_server', 'new_cloud_server']);
+        expect(report.steps[1].options.map((option) => option.id)).toEqual(['new_cloud_server', 'existing_server', 'this_computer']);
     });
 
     test('set_up_xns_account reports created only for a true answer', async () => {

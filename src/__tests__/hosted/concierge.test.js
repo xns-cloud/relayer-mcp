@@ -67,6 +67,7 @@ describe('hosted concierge', () => {
             expect(text).toContain('call welcome_to_xns first');
             expect(text).toContain('Never run a command on the person\'s computer without their yes.');
             expect(text).toContain('the S3 address answers after that');
+            expect(text).toContain('Recommend a server that stays on, so agents can reach it any time');
             // Claude Code cuts server instructions at 2 KB, and the rules come last.
             expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
         }

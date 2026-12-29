@@ -15,27 +15,28 @@ const ACCOUNT_SETUP_PATH = '/api/mcp/account-setup';
 const DEMO_URL = 'https://xns.tech/demo';
 const CLI_RELEASE_URL = 'https://releases.xns.tech/xns-cli/release';
 
+// In the order they are recommended: agents need a Relayer that stays on.
 const RELAYER_OPTIONS = [
+    {
+        id: 'new_cloud_server',
+        where: 'A new cloud server.',
+        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it. Add a domain you own for an https address.',
+        fits: 'Agents and pipelines. It stays on, and with a domain they reach it over https from anywhere.',
+        setupTarget: 'cloud',
+    },
+    {
+        id: 'existing_server',
+        where: 'A server or always-on machine you already have.',
+        needs: 'One command on Ubuntu or Debian; Docker on anything else.',
+        fits: 'Agents, apps and backup tools on your own network.',
+        setupTarget: 'local',
+    },
     {
         id: 'this_computer',
         where: 'The computer you are working on.',
         needs: 'Mac, Windows or Linux. The steps cover Docker too.',
         fits: 'Trying XNS, or apps that run on the same machine.',
         setupTarget: 'local',
-    },
-    {
-        id: 'existing_server',
-        where: 'A server or always-on machine you already have.',
-        needs: 'One command on Ubuntu or Debian; Docker on anything else.',
-        fits: 'Backup tools and apps on your own network.',
-        setupTarget: 'local',
-    },
-    {
-        id: 'new_cloud_server',
-        where: 'A new cloud server.',
-        needs: 'A new Ubuntu 24.04 server. You paste one block of text when you create it. Add a domain you own for an https address.',
-        fits: 'Agents and pipelines that run in the cloud and need an https S3 address.',
-        setupTarget: 'cloud',
     },
 ];
 
@@ -181,7 +182,7 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
             description: 'Create the signed-in user\'s XNS storage account on the chosen plan if they do not have one yet, then return the account and the steps to start using it: the ways to run a Relayer (the gateway that is your S3 address) with what each needs, and how to connect the xns command-line tool and other S3 apps. A person new to XNS registers on the XNS sign-in page first. An account that already exists is returned unchanged. Installs nothing.',
             inputSchema: {
                 plan: z.enum(['six', 'twelve']).optional().describe('The plan a new account starts on: "twelve" (XNS Flow, with unlimited downloads) or "six" (XNS Hold). Leave out to use the plan picked at sign-up, or XNS Hold when none was picked. An existing account keeps its plan.'),
-                relayerLocation: z.enum(RELAYER_OPTIONS.map((option) => option.id)).optional().describe('Where the Relayer will run. Leave out to get every option.'),
+                relayerLocation: z.enum(RELAYER_OPTIONS.map((option) => option.id)).optional().describe('Where the Relayer will run. For agents, suggest a server that stays on. Leave out to get every option.'),
             },
             annotations: { ...ACCOUNT_SETUP, title: TITLE },
             _meta: PAGE_META,

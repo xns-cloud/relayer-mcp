@@ -20,7 +20,7 @@ const REASONS = [
     },
     {
         title: 'Running in minutes',
-        text: 'Set up your account here, then start your Relayer on your computer, a server you have or a new cloud server.',
+        text: 'Set up your account here, then start your Relayer on a new cloud server, a server you have or your computer.',
     },
 ];
 

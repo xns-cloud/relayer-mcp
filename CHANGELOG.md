@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.3] — 2026-12-29
+
+### Changed
+
+- The hosted connector recommends a Relayer on a server that stays on, so agents can reach it any time.
+  The setup page and `set_up_xns_account` list a new cloud server first, then a server you already have,
+  then the computer you are working on. The setup steps for each are the same.
+
 ## [0.23.2] — 2026-12-28
 
 ### Changed
