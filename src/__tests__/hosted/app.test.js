@@ -260,6 +260,7 @@ describe('hosted app', () => {
         expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
         expect(report.steps[2].cli.firstCommands[0]).toMatch(/^xns auth login /);
         expect(report.steps[2].cli.signIn).toContain('secret key');
+        expect(report.steps[2].cli.signIn).toContain('With a domain, put your https address in place of http://localhost:9000');
         expect(report.steps[2].address).toContain(':9000');
         expect(report.steps[2].cli.install.map((set) => set.commands[0].match(/release\/(\S+)/)[1])).toEqual([
             'linux-amd64/xns', 'linux-arm64/xns', 'darwin-arm64/xns', 'darwin-amd64/xns', 'windows-amd64/xns.exe',
@@ -273,7 +274,7 @@ describe('hosted app', () => {
         const report = JSON.parse(result.content[0].text);
         expect(report.account.created).toBe(false);
         expect(report.account.summary).toMatch(/already had an XNS storage account/);
-        expect(report.steps[1].options.map((option) => option.id)).toEqual(['this_computer', 'existing_server', 'new_cloud_server']);
+        expect(report.steps[1].options.map((option) => option.id)).toEqual(['new_cloud_server', 'existing_server', 'this_computer']);
     });
 
     test('set_up_xns_account reports created only for a true answer', async () => {
