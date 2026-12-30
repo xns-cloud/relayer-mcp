@@ -4,7 +4,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createApp } = require('../../hosted/app');
-const { loadConfig } = require('../../hosted/config');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
 
@@ -40,47 +39,57 @@ async function startApp(signer, configOverrides) {
 
 describe('hosted concierge', () => {
     let signer;
-    let offering;
-    let notOffering;
+    let app;
 
     beforeAll(async () => {
         signer = await createSigner();
-        offering = await startApp(signer, { offerSetup: true });
-        notOffering = await startApp(signer, { offerSetup: false });
+        app = await startApp(signer);
     });
 
     afterAll(async () => {
-        await offering.close();
-        await notOffering.close();
+        await app.close();
     });
 
     test('the server names itself XNS in capitals', async () => {
-        const result = await offering.call('initialize', INITIALIZE);
+        const result = await app.call('initialize', INITIALIZE);
         expect(result.serverInfo.title).toBe('XNS Cloud Storage');
         expect(result.serverInfo.name).toBe('tech.xns/cloud-storage');
     });
 
-    test('the instructions tell Claude to lead, and to offer the Relayer setup only when the setting is on', async () => {
-        const on = (await offering.call('initialize', INITIALIZE)).instructions;
-        const off = (await notOffering.call('initialize', INITIALIZE)).instructions;
-        for (const text of [on, off]) {
-            expect(text).toContain('call welcome_to_xns first');
-            expect(text).toContain('Never run a command on the person\'s computer without their yes.');
-            expect(text).toContain('the S3 address answers after that');
-            expect(text).toContain('For agents, recommend a server that stays on');
-            // Claude Code cuts server instructions at 2 KB, and the rules come last.
-            expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
+    test('the instructions tell Claude to lead, to hand over the guide, and never to run what the tools return', async () => {
+        const text = (await app.call('initialize', INITIALIZE)).instructions;
+        expect(text).toContain('call welcome_to_xns first');
+        expect(text).toContain('the S3 address answers after that');
+        expect(text).toContain('For agents, recommend a server that stays on');
+        expect(text).toContain('They run the steps themselves.');
+        expect(text).toContain('Never run any of it as a command or script.');
+        expect(text).not.toMatch(/run commands|show the commands|set the Relayer up for them/);
+        // Claude Code cuts server instructions at 2 KB, and the rules come last.
+        expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
+    });
+
+    // The directory refuses a connector whose answers carry commands Claude could run. Everything
+    // a client can read is checked: the tool list, the page, the prompt and each open or setup answer.
+    test('nothing the connector serves is a command or a script', async () => {
+        const token = await signer.sign();
+        const served = {
+            instructions: await app.call('initialize', INITIALIZE),
+            tools: await app.call('tools/list', {}),
+            prompt: await app.call('prompts/get', { name: 'get_started' }),
+            welcome: await app.call('tools/call', { name: 'welcome_to_xns', arguments: {} }),
+            cost: await app.call('tools/call', { name: 'estimate_storage_cost', arguments: { terabytes: 5 } }),
+            local: await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } }),
+            cloud: await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } }),
+            setup: await app.call('tools/call', { name: 'set_up_xns_account', arguments: { plan: 'six' } }, token),
+        };
+        const command = /\b(curl|wget|sudo|chmod|mkdir|apt-get|usermod)(\.exe)? |docker compose (up|pull)|\bssh -|\| ?(ba)?sh\b|#cloud-config|&&|\bxns (auth|mb|cp|ls) |install\.sh/;
+        for (const [name, answer] of Object.entries(served)) {
+            expect({ name, found: JSON.stringify(answer).match(command) }).toEqual({ name, found: null });
         }
-        expect(on).toContain('Offer to set the Relayer up for them');
-        expect(on).toContain('run them only after they say yes');
-        // The commands go on the machine the person chose, never on the laptop in its place.
-        expect(on).toContain('If you can run commands on the machine they chose');
-        expect(off).not.toContain('Offer to set the Relayer up for them');
-        expect(off).toContain('walk them through running them');
     });
 
     test('welcome_to_xns answers without sign-in with the plans, the demo and the page data', async () => {
-        const result = await offering.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
+        const result = await app.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
         expect(result.isError).toBeFalsy();
         const welcome = result.structuredContent;
         expect(welcome.view).toBe('welcome');
@@ -105,7 +114,7 @@ describe('hosted concierge', () => {
     });
 
     test('only the welcome and setup tools point at the page', async () => {
-        const { tools } = await offering.call('tools/list', {});
+        const { tools } = await app.call('tools/list', {});
         const withPage = tools.filter((tool) => tool._meta && tool._meta.ui).map((tool) => tool.name).sort();
         expect(withPage).toEqual(['set_up_xns_account', 'welcome_to_xns']);
         for (const tool of tools.filter((t) => withPage.includes(t.name))) {
@@ -114,7 +123,7 @@ describe('hosted concierge', () => {
     });
 
     test('the page is served as an app page from the connector\'s fixed origin, with no network access', async () => {
-        const { contents } = await offering.call('resources/read', { uri: PAGE_URI });
+        const { contents } = await app.call('resources/read', { uri: PAGE_URI });
         expect(contents).toHaveLength(1);
         const [page] = contents;
         expect(page.mimeType).toBe('text/html;profile=mcp-app');
@@ -132,15 +141,12 @@ describe('hosted concierge', () => {
         expect(html).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket/);
     });
 
-    test('set_up_xns_account gives the page its data and whether to offer the setup; the text answer is unchanged', async () => {
-        const token = await signer.sign();
-        for (const [app, offerSetup] of [[offering, true], [notOffering, false]]) {
-            const result = await app.call('tools/call', { name: 'set_up_xns_account', arguments: { plan: 'six' } }, token);
-            expect(result.isError).toBeFalsy();
-            const report = JSON.parse(result.content[0].text);
-            expect(Object.keys(report)).toEqual(['account', 'messages', 'plans', 'unit', 'pricingVersion', 'steps', 'later']);
-            expect(result.structuredContent).toEqual({ view: 'setup', offerSetup, ...report });
-        }
+    test('set_up_xns_account gives the page the same data as its text answer', async () => {
+        const result = await app.call('tools/call', { name: 'set_up_xns_account', arguments: { plan: 'six' } }, await signer.sign());
+        expect(result.isError).toBeFalsy();
+        const report = JSON.parse(result.content[0].text);
+        expect(Object.keys(report)).toEqual(['account', 'messages', 'plans', 'unit', 'pricingVersion', 'steps', 'later']);
+        expect(result.structuredContent).toEqual({ view: 'setup', ...report });
     });
 
     test('the welcome page carries the notices for everyone, never those meant for new accounts', async () => {
@@ -150,72 +156,50 @@ describe('hosted concierge', () => {
             { title: 'For everyone', text: 'Shown on the welcome page.' },
             { title: 'For new accounts', text: 'Shown only when an account is created.', audience: 'new_accounts' },
         ] }));
-        const app = await startApp(signer, { offerSetup: true, messagesFile: file });
+        const withNotices = await startApp(signer, { messagesFile: file });
         try {
-            const result = await app.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
+            const result = await withNotices.call('tools/call', { name: 'welcome_to_xns', arguments: {} });
             expect(result.structuredContent.messages).toEqual([{ title: 'For everyone', text: 'Shown on the welcome page.' }]);
             expect(result.content[0].text).toContain('Notice: For everyone. Shown on the welcome page.');
             expect(result.content[0].text).not.toContain('For new accounts');
         } finally {
-            await app.close();
+            await withNotices.close();
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
 
-    test('get_relayer_setup_bundle gives the page the same steps as its text, for both targets', async () => {
+    test('get_relayer_setup_bundle links to the published guide for each target, with the same steps in text and page', async () => {
+        const answers = {};
         for (const target of ['local', 'cloud']) {
-            const result = await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target } });
+            const result = await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target } });
             expect(result.isError).toBeFalsy();
             expect(result.structuredContent).toEqual(JSON.parse(result.content[0].text));
+            expect(Object.keys(result.structuredContent)).toEqual(['target', 'guide', 'about', 'before', 'nextSteps']);
             expect(result.structuredContent.target).toBe(target);
+            answers[target] = result.structuredContent;
         }
-        const local = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } })).structuredContent;
-        expect(local.ways.map((way) => way.system)).toEqual(['Ubuntu 24.04 or Debian 12', 'Mac', 'Windows', 'Other Linux']);
-        expect(local.ways[0].commands).toEqual(['curl -fsSL -o ~/install-xns.sh https://releases.xns.tech/relayer/install.sh && sh ~/install-xns.sh']);
-        // What the installer refuses, and what it changes for the user, are said before it is run.
-        expect(local.ways[0].intro).toContain('Signed in as root?');
-        expect(local.ways[0].intro).toContain('docker group');
-        for (const way of local.ways.slice(1)) {
-            expect(way.commands.at(-1)).toContain('docker compose up -d');
-            // A whole block is pasted at once, so every line has to be a command.
-            for (const line of way.commands) expect(line).toMatch(/^(mkdir|cd|curl|curl\.exe|\{ \[ -f \.env|chmod|docker|if \(\$\?\) \{ move) /);
-        }
-        // Docker Desktop can refuse the release file's host mounts, so it gets the quickstart file.
-        for (const way of local.ways.filter((w) => ['Mac', 'Windows'].includes(w.system))) {
-            expect(way.commands.join('\n')).toContain('/xns-cloud/relayer-quickstart/main/docker-compose.yml');
-            expect(way.commands.join('\n')).not.toContain('releases.xns.tech');
-        }
+        const { local, cloud } = answers;
+        expect(local.guide.url).toBe('https://xns.tech/docs/getting-started');
+        expect(cloud.guide.url).toBe('https://github.com/xns-cloud/relayer-quickstart#run-on-a-cloud-server');
+        // The Relayer is reachable from the moment it starts, so the firewall comes before the guide.
+        expect(local.before).toContain('first close ports 8888 and 9000');
+        expect(cloud.before).toContain('close ports 8888 and 9000');
         // The S3 address comes after the claim, because it answers only then.
         expect(local.nextSteps[0]).toContain('claim the Relayer. XNS Flow asks for a card at this step');
-        // Read before the commands: the Relayer is reachable from the moment it starts.
-        expect(local.before).toContain('first close ports 8888 and 9000');
         expect(local.nextSteps[2]).toContain('http://localhost:9000');
-        const cloud = (await offering.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } })).structuredContent;
-        expect(cloud.userData).toMatch(/^#cloud-config/);
-        expect(cloud.before).toContain('__RELAYER_DOMAIN__');
-        expect(cloud.userData).toContain('__RELAYER_DOMAIN__');
         // A certificate is for a name, so https is never promised on a bare server address, and the
         // dashboard is reached over SSH rather than plain http across the internet.
         const steps = cloud.nextSteps.join(' ');
         expect(steps).not.toMatch(/https?:\/\/<server address>/);
-        expect(steps).toContain('-L 8888:localhost:8888');
+        expect(steps).toContain('open the dashboard over SSH');
         expect(steps).toContain('DNS A record');
         expect(steps).toContain('https://<your domain>:9443');
     });
 
     test('the get_started prompt asks for the welcome page', async () => {
-        const { prompts } = await offering.call('prompts/list', {});
+        const { prompts } = await app.call('prompts/list', {});
         expect(prompts.map((prompt) => [prompt.name, prompt.title])).toEqual([['get_started', 'Get started with XNS']]);
-        const { messages } = await offering.call('prompts/get', { name: 'get_started' });
+        const { messages } = await app.call('prompts/get', { name: 'get_started' });
         expect(messages).toEqual([{ role: 'user', content: { type: 'text', text: 'Show me the XNS welcome page and help me get set up.' } }]);
-    });
-});
-
-describe('MCP_OFFER_RELAYER_SETUP', () => {
-    test('is on unless set to "off", and refuses anything else', () => {
-        expect(loadConfig({}).offerSetup).toBe(true);
-        expect(loadConfig({ MCP_OFFER_RELAYER_SETUP: 'on' }).offerSetup).toBe(true);
-        expect(loadConfig({ MCP_OFFER_RELAYER_SETUP: 'off' }).offerSetup).toBe(false);
-        expect(() => loadConfig({ MCP_OFFER_RELAYER_SETUP: 'false' })).toThrow('MCP_OFFER_RELAYER_SETUP must be "on" or "off"');
     });
 });

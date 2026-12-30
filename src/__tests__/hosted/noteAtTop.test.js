@@ -1,5 +1,5 @@
 'use strict';
-// "Get Docker" is refused after the steps were redrawn, so the note goes to the top of the page.
+// "Open the setup guide" is refused after the steps were redrawn, so the note goes to the top of the page.
 const registerBundle = require('../../hosted/tools/getRelayerSetupBundle');
 const { openPage } = require('./fakePage');
 
@@ -20,11 +20,11 @@ test('after the link opens on a second press, the note at the top no longer says
     ] }] } });
     page.buttons('Show me the steps')[0].click();
     await page.settle();
-    page.buttons('Get Docker')[0].click();
+    page.buttons('Open the setup guide')[0].click();
     page.buttons('Show me the steps')[0].click();
     await new Promise((r) => { setTimeout(r, 200); });
     expect(page.app.textContent).toContain('That link could not be opened');
-    page.buttons('Get Docker')[0].click();
+    page.buttons('Open the setup guide')[0].click();
     await page.settle();
     expect(presses).toBe(2);
     expect(page.app.all((n) => n.classList.contains('note')).map((n) => n.textContent)).toEqual([]);

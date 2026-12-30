@@ -10,10 +10,8 @@ test('a line the host reports as not delivered is not shown as sent, and the typ
         if (presses === 1) throw new Error('request timed out');
         return { isError: true };
     } });
-    page.show({ structuredContent: { view: 'setup', offerSetup: true, steps: [{ options: [
-        { id: 'this_computer', where: 'The computer you are working on.', setupTarget: 'local' },
-    ] }] } });
-    const button = page.buttons('Have Claude set it up')[0];
+    page.show({ structuredContent: { view: 'welcome' } });
+    const button = page.buttons('Ask a question')[0];
     button.click();
     await page.settle();
     expect(page.app.textContent).toContain('That could not be sent');
@@ -21,5 +19,5 @@ test('a line the host reports as not delivered is not shown as sent, and the typ
     await page.settle();
     expect(presses).toBe(2);
     expect({ label: button.textContent, off: button.disabled, told: page.app.textContent.includes('That could not be sent') })
-        .toEqual({ label: 'Have Claude set it up', off: false, told: true });
+        .toEqual({ label: 'Ask a question', off: false, told: true });
 });

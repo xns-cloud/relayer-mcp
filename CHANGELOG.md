@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.23.4] — 2026-12-29
+
+### Changed
+
+- The hosted connector returns no commands or scripts. `get_relayer_setup_bundle`, now titled "Get Relayer setup
+  guide", links to the published guide for a new cloud server or a machine you already have, with what to do before and
+  after it. `set_up_xns_account` links to the guide for the xns command-line tool.
+- The hosted connector's instructions tell Claude to hand over the guide and never to run what the tools return.
+
+### Removed
+
+- Hosted connector: the "Have Claude set it up" button and the `MCP_OFFER_RELAYER_SETUP` setting.
+
 ## [0.23.3] — 2026-12-29
 
 ### Changed

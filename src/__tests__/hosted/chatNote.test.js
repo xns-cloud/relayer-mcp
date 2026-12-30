@@ -10,10 +10,8 @@ test('once a second press reaches the chat, the page no longer says to type the 
         sent.push(params.content[0].text);
         return {};
     } });
-    page.show({ structuredContent: { view: 'setup', offerSetup: true, steps: [{ options: [
-        { id: 'this_computer', where: 'The computer you are working on.', setupTarget: 'local' },
-    ] }] } });
-    const button = page.buttons('Have Claude set it up')[0];
+    page.show({ structuredContent: { view: 'welcome' } });
+    const button = page.buttons('Ask a question')[0];
     button.click();
     await page.settle();
     expect(page.app.textContent).toContain('That could not be sent');

@@ -9,7 +9,6 @@ const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
 const pkg = require('../../../package.json');
 
-const CLOUD_INIT = path.join(__dirname, '..', '..', 'hosted', 'data', 'cloud-init.yaml');
 const EXPECTED_TOOLS = ['diagnose_relayer_endpoint', 'estimate_storage_cost', 'get_account_status', 'get_relayer_setup_bundle', 'list_my_relayers', 'set_up_xns_account', 'welcome_to_xns'];
 const SIGN_IN_TOOLS = ['set_up_xns_account', 'get_account_status', 'list_my_relayers', 'diagnose_relayer_endpoint'];
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
@@ -258,13 +257,10 @@ describe('hosted app', () => {
         expect(report.steps.map((step) => step.step)).toEqual([1, 2, 3]);
         expect(report.steps[0].link).toBe('https://xns.tech/demo');
         expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
-        expect(report.steps[2].cli.firstCommands[0]).toMatch(/^xns auth login /);
+        expect(report.steps[2].cli.guide).toBe('https://github.com/xns-cloud/xns-cli#install');
         expect(report.steps[2].cli.signIn).toContain('secret key');
-        expect(report.steps[2].cli.signIn).toContain('With a domain, put your https address in place of http://localhost:9000');
+        expect(report.steps[2].cli.signIn).toContain('your https address with a domain');
         expect(report.steps[2].address).toContain(':9000');
-        expect(report.steps[2].cli.install.map((set) => set.commands[0].match(/release\/(\S+)/)[1])).toEqual([
-            'linux-amd64/xns', 'linux-arm64/xns', 'darwin-arm64/xns', 'darwin-amd64/xns', 'windows-amd64/xns.exe',
-        ]);
     });
 
     test('set_up_xns_account leaves an existing account as it is and says so', async () => {
@@ -439,11 +435,6 @@ describe('hosted app', () => {
         const result = await callTool('list_my_relayers', {}, await signer.sign());
         expect(result.isError).toBe(true);
         expect(result.content[0].text).toMatch(/reconnect/);
-    });
-
-    test('get_relayer_setup_bundle returns the vendored cloud-init byte for byte', async () => {
-        const result = await callTool('get_relayer_setup_bundle', { target: 'cloud' }, await signer.sign());
-        expect(JSON.parse(result.content[0].text).userData).toBe(fs.readFileSync(CLOUD_INIT, 'utf8'));
     });
 
     test('two users calling at once never see each other\'s data', async () => {
