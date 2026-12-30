@@ -274,6 +274,17 @@ describe('manage_backups', () => {
             expect(send).toHaveBeenCalledTimes(1);
         });
 
+        test('restore that times out may still be running: not an error, sent once', async () => {
+            const { send, result, parsed } = await call({ action: 'restore', file: 'a.zip' });
+
+            expect(result).not.toHaveProperty('isError');
+            expect(parsed).toEqual({
+                action: 'restore',
+                message: 'The restore may still be running. Wait a few minutes and check the Relayer before restoring again or restarting anything.',
+            });
+            expect(send).toHaveBeenCalledTimes(1);
+        });
+
         test.each([
             ['delete that times out', { action: 'delete', file: 'a.zip' }, {}, 'ECONNABORTED', 1],
             ['start that is refused', { action: 'start' }, {}, 'ECONNREFUSED', 1],

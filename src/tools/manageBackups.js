@@ -108,11 +108,16 @@ module.exports = function registerManageBackups(server, options = {}) {
                                 throw err;
                             }
                         case 'restore':
-                            return http.put(
-                                `${relayerUiBase}/api/v1/backup/restore`,
-                                components && components.length > 0 ? { file, components } : { file },
-                                { headers },
-                            );
+                            try {
+                                return await http.put(
+                                    `${relayerUiBase}/api/v1/backup/restore`,
+                                    components && components.length > 0 ? { file, components } : { file },
+                                    { headers },
+                                );
+                            } catch (err) {
+                                if (err.code === 'ECONNABORTED') return { timedOut: true };
+                                throw err;
+                            }
                         case 'delete':
                         default:
                             return http.del(`${relayerUiBase}/api/v1/backup/remove`, { headers, data: { file } });
@@ -125,15 +130,17 @@ module.exports = function registerManageBackups(server, options = {}) {
                     ({ status, data, timedOut } = await send(token));
                 }
 
-                // The Relayer answers a start once the backup is made, so a timeout is not
-                // a failure. Calling it one invites a second backup.
+                // The Relayer answers a start or a restore once it is done, so a timeout is
+                // not a failure. Calling it one invites a second one.
                 if (timedOut) {
                     return {
                         content: [{
                             type: 'text',
                             text: JSON.stringify({
                                 action,
-                                message: 'The backup may still be waiting or running. Check the list before starting another.',
+                                message: action === 'restore'
+                                    ? 'The restore may still be running. Wait a few minutes and check the Relayer before restoring again or restarting anything.'
+                                    : 'The backup may still be waiting or running. Check the list before starting another.',
                             }, null, 2),
                         }],
                     };
