@@ -34,7 +34,13 @@ const NO_ANSWER = {
     restore: 'The Relayer has not said how the restore ended. It may still be running, or it may have failed. Don\'t restore again or restart anything yet. Give it a few minutes, then check the files and settings; the Relayer\'s log says how the restore ended.',
 };
 
-const unfinishedRestore = ({ at, file, parts }) => ` The restore of ${file} on ${new Date(at).toISOString()} did not finish. To finish it, restore ${file} again with these components: ${parts.join(', ')}.`;
+// `file` is null once that backup is gone.
+const unfinishedRestore = ({ at, file, parts }) => {
+    const how = file === null
+        ? 'That backup is gone, so to finish it, restore another one with every component.'
+        : `To finish it, restore ${file} again with these components: ${parts.join(', ')}.`;
+    return ` The restore of ${file ?? 'a backup'} on ${new Date(at).toISOString()} did not finish. ${how}`;
+};
 
 /**
  * Tool 15: manage_backups

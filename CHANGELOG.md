@@ -12,8 +12,8 @@
 
 - A refused backup, restore or delete gives the Relayer's own reason, for example that another backup is running or that
   the person signed in doesn't own the Relayer. It said only that the action failed. A server error still says only that.
-- The list names a restore that did not finish, with its backup and the parts to restore again. A restore whose backup was
-  made under another cost center names it.
+- The list names a restore that did not finish, with the parts left to restore and their backup, or says that backup is
+  gone. A restore whose backup was made under another cost center names it.
 - `manage_backups` no longer says backups must be enabled before one can be listed or started.
 
 ### Fixed
