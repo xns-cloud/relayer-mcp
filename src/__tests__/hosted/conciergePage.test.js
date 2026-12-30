@@ -62,3 +62,17 @@ test('the firewall note shows for a server, not for the person\'s own computer',
 test('the setup page has a button that opens the console', () => {
     expect(setupPage().page.buttons('Open the XNS console')).toHaveLength(1);
 });
+
+test('the guide address is also shown as text, for a chat that never answers the request to open a link', async () => {
+    const url = 'https://xns.tech/docs/getting-started';
+    const never = new Promise(() => {});
+    const host = (method) => (method === 'ui/open-link' ? never : Promise.resolve(
+        method === 'tools/call' ? { structuredContent: { guide: { label: 'Open the setup guide', url }, nextSteps: [] } } : {}));
+    const page = openPage({ host });
+    page.show({ structuredContent: { view: 'setup', account: {}, steps: [{ options: [{ id: 'this_computer', where: 'Here.', setupTarget: 'local' }] }] } });
+    page.buttons('Show me the steps')[0].click();
+    await page.settle();
+    page.buttons('Open the setup guide')[0].click();
+    await page.settle();
+    expect(page.byId('relayer-steps').textContent).toContain(url);
+});

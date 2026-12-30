@@ -20,6 +20,6 @@ test('once a retry shows the steps, the page no longer says the press did not wo
     fail = false;
     page.buttons('Show me the steps')[0].click();
     await page.settle();
-    expect(page.byId('relayer-steps').textContent).toContain('Ubuntu 24.04');
+    expect(page.byId('relayer-steps').textContent).toContain('For Ubuntu, Debian, Mac, Windows');
     expect(page.app.all((n) => n.classList.contains('note')).map((n) => n.textContent)).toEqual([]);
 });

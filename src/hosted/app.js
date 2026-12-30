@@ -118,7 +118,6 @@ function instrument(server, meta, logFailure) {
 function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, toolOptions = {}, anonymousBudget }) {
     // Read the data files now, once, and fail at start-up if one is missing.
     require('./tools/estimateStorageCost').loadData(toolOptions.dataDir);
-    require('./tools/getRelayerSetupBundle').loadCloudInit(toolOptions.dataDir);
     loadPage();
     const app = express();
     app.disable('x-powered-by');
@@ -146,13 +145,12 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
         app.get(route, (_req, res) => { res.json(resourceMetadata); });
     }
 
-    const offerSetup = config.offerSetup === true;
-    const instructions = buildInstructions({ offerSetup });
+    const instructions = buildInstructions();
 
     function buildServer(meta) {
         const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: pkg.version }, { instructions });
         const registrar = instrument(server, meta, logFailure);
-        const toolContext = { consoleClient, messages, consoleUrl: config.consoleBaseUrl, offerSetup, ...toolOptions };
+        const toolContext = { consoleClient, messages, consoleUrl: config.consoleBaseUrl, ...toolOptions };
         for (const register of TOOL_MODULES) register(registrar, toolContext);
         registerConciergePage(server, { resourceUrl: config.resourceUrl });
         server.registerPrompt('get_started', {

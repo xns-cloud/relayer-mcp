@@ -290,17 +290,16 @@ place that sees those addresses.
 
 The server instructions tell Claude to lead a new person through getting started: show the welcome
 page, say why an account is needed, set the account up on the plan they pick, then help them choose
-where their Relayer runs. With `MCP_OFFER_RELAYER_SETUP` on (the default), Claude then offers to set
-the Relayer up for them, running the commands only after they say yes, where it can run commands at
-all; set it to `off` and Claude gives the steps instead. The setting changes the instructions and
-the page's buttons, and needs a restart.
+where their Relayer runs and hand them the published guide for that place. The person runs the
+steps. No tool, page or prompt of the hosted connector returns a command or a script, and the
+instructions tell Claude never to run what the tools return.
 
 `welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge-<hash>.html`
 (`src/hosted/ui/concierge.html`; the address carries a fingerprint of the file so hosts fetch a changed page fresh), which hosts that support MCP Apps show inside the chat: the
-welcome view with the plans, and the setup view with the Relayer options and the first commands.
+welcome view with the plans, and the setup view with the Relayer options and how to connect tools.
 Every step offers both ways: do it right in the page (set up the account on a plan, show a Relayer
 option's setup steps, both by calling this connector's own tools) or open it elsewhere (the plan's
-sign-up page on the XNS website) or, with the offer on, ask Claude to set the Relayer up. A failed
+sign-up page on the XNS website, the setup guide). A failed
 call shows its error. The page is one file
 that loads nothing from anywhere else. Hosts without MCP Apps get the same facts as text.
 
@@ -322,9 +321,8 @@ saves by replacing the file leaves a single-file mount pointing at the old copy.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
 `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`,
-`MCP_MESSAGES_FILE` (unset), `MCP_OFFER_RELAYER_SETUP` (`on`).
-`GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price and
-template files.
+`MCP_MESSAGES_FILE` (unset).
+`GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price files.
 
 ## Desktop extension (MCPB)
 
