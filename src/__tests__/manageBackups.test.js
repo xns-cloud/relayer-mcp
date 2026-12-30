@@ -229,6 +229,7 @@ describe('manage_backups', () => {
         const DISABLED = 'Backups are disabled. Enable them with update_settings {"BACKUP_ENABLED": true} first.';
         const DELETE_BUSY = 'A backup is running, so nothing was deleted. Try again when it finishes.';
         const RESTORE_BUSY = 'The backups here are being locked. Nothing was changed. Try again when that ends.';
+        const OTHER_OWNER = 'This Relayer belongs to another account.';
         const NOT_LOCKED = 'The backup could not be locked, so none was made. Try again.';
         const seeLog = (action) => `Backup ${action} failed. See server log for detail.`;
 
@@ -242,6 +243,14 @@ describe('manage_backups', () => {
                 { success: false, disabled: true, message: 'Backups currently disabled' }, DISABLED],
             ['500 with a message', { action: 'delete', file: 'a.zip' }, 500,
                 { success: false, message: 'The backup could not be deleted.' }, seeLog('delete')],
+            ['restore, 409 for a restore that runs', { action: 'restore', file: 'a.zip' }, 409,
+                { success: false, reason: 'restore-in-progress', message: "A restore is already running, so this one didn't start. Try again when it finishes." },
+                "A restore is already running, so this one didn't start. If it is the one you asked for, don't send it again."],
+            ['403 for a person who does not own the Relayer', { action: 'start' }, 403, { error: OTHER_OWNER }, OTHER_OWNER],
+            ['delete of a file that is not there', { action: 'delete', file: 'a.zip' }, 200, { success: false },
+                'The backup was not deleted. List the backups again: it may be gone, or locked since, which adds .age to its name.'],
+            ['a program\'s output, from an older Relayer', { action: 'restore', file: 'a.zip' }, 200,
+                { success: false, error: 'Command failed: pg_restore\npg_restore: error: /work/a.dump' }, seeLog('restore')],
             ['200 without a text', { action: 'start' }, 200, { success: false, error: true }, seeLog('start')],
         ])('%s', async (_name, input, status, data, expected) => {
             const answer = jest.fn().mockResolvedValue({ status, data });
@@ -254,8 +263,9 @@ describe('manage_backups', () => {
         });
     });
 
+    // manageBackups.overHttp.test.js has a start and a restore whose answer is lost.
     describe('a request that gets no answer', () => {
-        const failure = (code) => Object.assign(new Error(code), { code });
+        const failure = (code) => Object.assign(new Error(code), { code, request: { writableFinished: code === 'ECONNABORTED' } });
 
         async function call(input, opts = {}, code = 'ECONNABORTED') {
             const send = jest.fn().mockRejectedValue(failure(code));
@@ -264,26 +274,6 @@ describe('manage_backups', () => {
             const result = await readRegistration(server).handler(input);
             return { send, result, parsed: JSON.parse(result.content[0].text) };
         }
-
-        test('start that times out may still be running: not an error, sent once', async () => {
-            const { send, result, parsed } = await call({ action: 'start' });
-
-            expect(result).not.toHaveProperty('isError');
-            expect(parsed).not.toHaveProperty('success');
-            expect(parsed.message).toBe('The backup may still be waiting or running. Check the list before starting another.');
-            expect(send).toHaveBeenCalledTimes(1);
-        });
-
-        test('restore that times out may still be running: not an error, sent once', async () => {
-            const { send, result, parsed } = await call({ action: 'restore', file: 'a.zip' });
-
-            expect(result).not.toHaveProperty('isError');
-            expect(parsed).toEqual({
-                action: 'restore',
-                message: 'The restore may still be running. Wait a few minutes and check the Relayer before restoring again or restarting anything.',
-            });
-            expect(send).toHaveBeenCalledTimes(1);
-        });
 
         test.each([
             ['delete that times out', { action: 'delete', file: 'a.zip' }, {}, 'ECONNABORTED', 1],
@@ -298,6 +288,30 @@ describe('manage_backups', () => {
             expect(result.isError).toBe(true);
             expect(parsed).toEqual({ success: false, error: `Backup ${input.action} failed. See server log for detail.` });
             expect(send).toHaveBeenCalledTimes(sent);
+        });
+    });
+
+    describe('what a Relayer says beside success', () => {
+        async function message(action, data) {
+            const answer = jest.fn().mockResolvedValue({ status: 200, data: { success: true, ...data } });
+            server.registerTool.mockClear();
+            registerWithOptions({ httpClient: { get: answer, put: answer } });
+            const { readRegistration } = require('./helpers/mockRegistration');
+            const result = await readRegistration(server).handler({ action, file: 'a.zip' });
+            expect(result).not.toHaveProperty('isError');
+            return JSON.parse(result.content[0].text).message;
+        }
+
+        test('the list names a restore that did not finish', async () => {
+            const files = [{ name: 'a.zip' }];
+            expect(await message('list', { files, restoreUnfinished: Date.UTC(2026, 0, 1) }))
+                .toContain('The restore of 2026-01-01T00:00:00.000Z did not finish. Restore the same backup again');
+            expect(await message('list', { files, restoreUnfinished: null })).not.toContain('did not finish');
+        });
+
+        test('a restore names the cost center of its backup when the Relayer is under another', async () => {
+            expect(await message('restore', { otherCostCenter: 'cc-1' })).toContain('under the cost center cc-1');
+            expect(await message('restore', {})).not.toContain('cost center');
         });
     });
 });

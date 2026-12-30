@@ -14,9 +14,25 @@ const COMPONENTS = ['db', 'conf', 'hostio', 'samba'];
 // The ending of a backup locked with the owner's recovery key.
 const LOCKED_ENDING = '.age';
 
-// The Relayer's own sentence for a refusal, or undefined when it sent no text.
+// The Relayer's own sentence for a refusal, or undefined when it sent none. Text of several
+// lines is a program's output, which older Relayers passed on.
 const serverSentence = (data) => [data?.message, data?.error]
-    .find((text) => typeof text === 'string' && text.trim() !== '');
+    .find((text) => typeof text === 'string' && text.trim() !== '' && !/[\r\n]/.test(text.trim()));
+
+// The request went out whole and no answer came: a timeout, or a connection that was cut.
+// One that is still connecting when the time is up has sent nothing.
+const sentUnanswered = (err) => {
+    const request = err.request?._currentRequest ?? err.request; // follow-redirects wraps it
+    return !err.response && request?.writableFinished === true;
+};
+
+// A proxy between here and the Relayer stopped waiting, or lost it.
+const isProxyError = ({ status, data }) => (status === 502 || status === 504) && serverSentence(data) === undefined;
+
+const NO_ANSWER = {
+    start: 'The Relayer has not said how the backup ended. It may still be waiting or running, or it may have failed. Look for a new file in the list in a few minutes, before starting another. If none comes, the Relayer\'s log says why.',
+    restore: 'The Relayer has not said how the restore ended. It may still be running, or it may have failed. Don\'t restore again or restart anything yet. Give it a few minutes, then check the files and settings; the Relayer\'s log says how the restore ended.',
+};
 
 /**
  * Tool 15: manage_backups
@@ -100,58 +116,61 @@ module.exports = function registerManageBackups(server, options = {}) {
                         case 'list':
                             return http.get(`${relayerUiBase}/api/v1/backup/list`, { headers });
                         case 'start':
-                            try {
-                                return await http.put(`${relayerUiBase}/api/v1/backup/start`, {}, { headers });
-                            } catch (err) {
-                                // axios reports a timeout as ECONNABORTED.
-                                if (err.code === 'ECONNABORTED') return { timedOut: true };
-                                throw err;
-                            }
+                            return http.put(`${relayerUiBase}/api/v1/backup/start`, {}, { headers });
                         case 'restore':
-                            try {
-                                return await http.put(
-                                    `${relayerUiBase}/api/v1/backup/restore`,
-                                    components && components.length > 0 ? { file, components } : { file },
-                                    { headers },
-                                );
-                            } catch (err) {
-                                if (err.code === 'ECONNABORTED') return { timedOut: true };
-                                throw err;
-                            }
+                            return http.put(
+                                `${relayerUiBase}/api/v1/backup/restore`,
+                                components && components.length > 0 ? { file, components } : { file },
+                                { headers },
+                            );
                         case 'delete':
                         default:
                             return http.del(`${relayerUiBase}/api/v1/backup/remove`, { headers, data: { file } });
                     }
                 };
 
-                let { status, data, timedOut } = await send(token);
+                // The Relayer answers a start or a restore once it is done, so no answer is
+                // not a failure. Calling it one invites a second one.
+                const attempt = async (tok) => {
+                    try {
+                        const answer = await send(tok);
+                        if (!(action in NO_ANSWER) || !isProxyError(answer)) return answer;
+                        console.error(`[manage_backups] ${action}: no answer from the Relayer (HTTP ${answer.status})`);
+                    } catch (err) {
+                        if (!(action in NO_ANSWER) || !sentUnanswered(err)) throw err;
+                        console.error(`[manage_backups] ${action}: no answer from the Relayer (${err.message})`);
+                    }
+                    return { unanswered: true };
+                };
+
+                let { status, data, unanswered } = await attempt(token);
                 if (status === 401) {
                     token = await tokenMgr.reauth();
-                    ({ status, data, timedOut } = await send(token));
+                    ({ status, data, unanswered } = await attempt(token));
                 }
 
-                // The Relayer answers a start or a restore once it is done, so a timeout is
-                // not a failure. Calling it one invites a second one.
-                if (timedOut) {
+                if (unanswered) {
                     return {
-                        content: [{
-                            type: 'text',
-                            text: JSON.stringify({
-                                action,
-                                message: action === 'restore'
-                                    ? 'The restore may still be running. Wait a few minutes and check the Relayer before restoring again or restarting anything.'
-                                    : 'The backup may still be waiting or running. Check the list before starting another.',
-                            }, null, 2),
-                        }],
+                        content: [{ type: 'text', text: JSON.stringify({ action, message: NO_ANSWER[action] }, null, 2) }],
                     };
                 }
 
-                if (status >= 400 || data?.success === false) {
+                // A redirect or a web page comes from something else at that address.
+                const fromRelayer = data !== null && typeof data === 'object';
+                if (status < 200 || status >= 300 || !fromRelayer || data.success === false) {
                     const detail = data?.message || data?.error || `HTTP ${status}`;
                     console.error(`[manage_backups] ${action} failed: ${detail}`);
-                    // A 409, or a 200 that reports a failure, carries a sentence written
-                    // for the user. Text on any other status stays in the log.
-                    const reason = status === 409 || status === 200 ? serverSentence(data) : undefined;
+                    // A refusal, or a 200 that reports a failure, carries a sentence written
+                    // for the user. A server error's text stays in the log.
+                    let reason = status < 500 ? serverSentence(data) : undefined;
+                    if (status < 400 && !fromRelayer) {
+                        reason = `Backup ${action} failed: that address did not answer as a Relayer. Check XNS_RELAYER_URL, http or https included.`;
+                    } else if (action === 'restore' && data?.reason === 'restore-in-progress') {
+                        // Its own sentence says to try again, but it may be this caller's first request.
+                        reason = 'A restore is already running, so this one didn\'t start. If it is the one you asked for, don\'t send it again.';
+                    } else if (action === 'delete' && status === 200 && reason === undefined) {
+                        reason = 'The backup was not deleted. List the backups again: it may be gone, or locked since, which adds .age to its name.';
+                    }
                     return {
                         content: [{
                             type: 'text',
@@ -179,10 +198,16 @@ module.exports = function registerManageBackups(server, options = {}) {
                     result.message = result.files.length
                         ? 'Backup archives listed. Use the name field for restore/delete.'
                         : 'No backup archives found yet. Use action "start" to create one.';
+                    if (data.restoreUnfinished) {
+                        result.message += ` The restore of ${new Date(data.restoreUnfinished).toISOString()} did not finish. Restore the same backup again to finish it.`;
+                    }
                 } else if (action === 'start') {
                     result.message = 'Backup started. It appears in the list when finished.';
                 } else if (action === 'restore') {
                     result.message = 'Restore initiated — services restart as part of the restore. Verify recovery with check_relayer_health.';
+                    if (data.otherCostCenter) {
+                        result.message += ` The backup was made under the cost center ${data.otherCostCenter}, and this Relayer is under another one. Its tenants are listed once this Relayer is changed to that cost center.`;
+                    }
                 } else {
                     result.file = file;
                     result.message = 'Backup archive deleted.';
