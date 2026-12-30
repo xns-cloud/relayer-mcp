@@ -304,8 +304,8 @@ describe('manage_backups', () => {
 
         test('the list names a restore that did not finish', async () => {
             const files = [{ name: 'a.zip' }];
-            expect(await message('list', { files, restoreUnfinished: Date.UTC(2026, 0, 1) }))
-                .toContain('The restore of 2026-01-01T00:00:00.000Z did not finish. Restore the same backup again');
+            expect(await message('list', { files, restoreUnfinished: { at: Date.UTC(2026, 0, 1), file: 'a.zip', parts: ['db', 'conf'] } }))
+                .toContain('The restore of a.zip on 2026-01-01T00:00:00.000Z did not finish. To finish it, restore a.zip again with these components: db, conf.');
             expect(await message('list', { files, restoreUnfinished: null })).not.toContain('did not finish');
         });
 

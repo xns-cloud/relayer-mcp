@@ -34,6 +34,8 @@ const NO_ANSWER = {
     restore: 'The Relayer has not said how the restore ended. It may still be running, or it may have failed. Don\'t restore again or restart anything yet. Give it a few minutes, then check the files and settings; the Relayer\'s log says how the restore ended.',
 };
 
+const unfinishedRestore = ({ at, file, parts }) => ` The restore of ${file} on ${new Date(at).toISOString()} did not finish. To finish it, restore ${file} again with these components: ${parts.join(', ')}.`;
+
 /**
  * Tool 15: manage_backups
  * One verb, four actions over relayer-ui's backup API:
@@ -199,7 +201,7 @@ module.exports = function registerManageBackups(server, options = {}) {
                         ? 'Backup archives listed. Use the name field for restore/delete.'
                         : 'No backup archives found yet. Use action "start" to create one.';
                     if (data.restoreUnfinished) {
-                        result.message += ` The restore of ${new Date(data.restoreUnfinished).toISOString()} did not finish. Restore the same backup again to finish it.`;
+                        result.message += unfinishedRestore(data.restoreUnfinished);
                     }
                 } else if (action === 'start') {
                     result.message = 'Backup started. It appears in the list when finished.';
