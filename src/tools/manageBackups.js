@@ -11,6 +11,13 @@ const RELAYER_UI_BASE = 'http://localhost:8888';
 // restores everything in the archive.
 const COMPONENTS = ['db', 'conf', 'hostio', 'samba'];
 
+// The ending of a backup locked with the owner's recovery key.
+const LOCKED_ENDING = '.age';
+
+// The Relayer's own sentence for a refusal, or undefined when it sent no text.
+const serverSentence = (data) => [data?.message, data?.error]
+    .find((text) => typeof text === 'string' && text.trim() !== '');
+
 /**
  * Tool 15: manage_backups
  * One verb, four actions over relayer-ui's backup API:
@@ -32,7 +39,7 @@ module.exports = function registerManageBackups(server, options = {}) {
         'manage_backups',
         {
             title: 'Manage backups',
-            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. Backups must be enabled (BACKUP_ENABLED) for list/start.',
+            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. Backups must be enabled (BACKUP_ENABLED) for list/start. A locked backup (name ending in .age) is restored in the Relayer\'s dashboard, on the Backup tab under Configure, where the owner enters the recovery key; never ask for the key.',
             inputSchema: {
                 action: z.enum(['list', 'start', 'restore', 'delete'])
                     .describe('Backup operation to perform.'),
@@ -41,7 +48,7 @@ module.exports = function registerManageBackups(server, options = {}) {
                 file: z.string().trim().min(1).regex(/^[A-Za-z0-9._-]+$/, 'file must be an archive name from action "list" — no path separators')
                     .refine((v) => !v.includes('..'), 'file must not contain ".."')
                     .optional()
-                    .describe('Archive file name from list (e.g. "1718000000000.zip"). Required for restore and delete.'),
+                    .describe('Archive file name from list (e.g. "1718000000000.zip"). Required for restore and delete. A name ending in .age is a locked backup: it can be deleted here but not restored.'),
                 // An explicitly EMPTY array previously collapsed to a full restore,
                 // identical to omitting the field — a destructive surprise for a caller
                 // that filtered its selection down to nothing (MR !33). Omit the field to
@@ -70,6 +77,21 @@ module.exports = function registerManageBackups(server, options = {}) {
                     };
                 }
 
+                // The key must not pass through the assistant, so this tool has no field for it
+                // and does not send a restore of a locked backup.
+                if (action === 'restore' && file.endsWith(LOCKED_ENDING)) {
+                    return {
+                        content: [{
+                            type: 'text',
+                            text: JSON.stringify({
+                                success: false,
+                                error: "This backup is locked with the owner's recovery key. Restore it in the Relayer's dashboard: Configure, Backup tab, Restore on its row. The key is entered there; don't ask for it here.",
+                            }),
+                        }],
+                        isError: true,
+                    };
+                }
+
                 let token = await ensureToken();
 
                 const send = async (tok) => {
@@ -78,7 +100,13 @@ module.exports = function registerManageBackups(server, options = {}) {
                         case 'list':
                             return http.get(`${relayerUiBase}/api/v1/backup/list`, { headers });
                         case 'start':
-                            return http.put(`${relayerUiBase}/api/v1/backup/start`, {}, { headers });
+                            try {
+                                return await http.put(`${relayerUiBase}/api/v1/backup/start`, {}, { headers });
+                            } catch (err) {
+                                // axios reports a timeout as ECONNABORTED.
+                                if (err.code === 'ECONNABORTED') return { timedOut: true };
+                                throw err;
+                            }
                         case 'restore':
                             return http.put(
                                 `${relayerUiBase}/api/v1/backup/restore`,
@@ -91,15 +119,32 @@ module.exports = function registerManageBackups(server, options = {}) {
                     }
                 };
 
-                let { status, data } = await send(token);
+                let { status, data, timedOut } = await send(token);
                 if (status === 401) {
                     token = await tokenMgr.reauth();
-                    ({ status, data } = await send(token));
+                    ({ status, data, timedOut } = await send(token));
+                }
+
+                // The Relayer answers a start once the backup is made, so a timeout is not
+                // a failure. Calling it one invites a second backup.
+                if (timedOut) {
+                    return {
+                        content: [{
+                            type: 'text',
+                            text: JSON.stringify({
+                                action,
+                                message: 'The backup may still be waiting or running. Check the list before starting another.',
+                            }, null, 2),
+                        }],
+                    };
                 }
 
                 if (status >= 400 || data?.success === false) {
                     const detail = data?.message || data?.error || `HTTP ${status}`;
                     console.error(`[manage_backups] ${action} failed: ${detail}`);
+                    // A 409, or a 200 that reports a failure, carries a sentence written
+                    // for the user. Text on any other status stays in the log.
+                    const reason = status === 409 || status === 200 ? serverSentence(data) : undefined;
                     return {
                         content: [{
                             type: 'text',
@@ -110,7 +155,7 @@ module.exports = function registerManageBackups(server, options = {}) {
                                 // agent to the fix instead of a dead end.
                                 error: data?.disabled
                                     ? 'Backups are disabled. Enable them with update_settings {"BACKUP_ENABLED": true} first.'
-                                    : `Backup ${action} failed. See server log for detail.`,
+                                    : reason ?? `Backup ${action} failed. See server log for detail.`,
                             }, null, 2),
                         }],
                         isError: true,

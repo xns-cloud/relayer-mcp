@@ -171,4 +171,120 @@ describe('manage_backups', () => {
         expect(description).toMatch(/OVERWRITES/);
         expect(description).toContain('confirm');
     });
+
+    describe('locked backups', () => {
+        const LOCKED = '1761955200000.zip.age';
+        const ok = () => jest.fn().mockResolvedValue({ status: 200, data: { success: true } });
+
+        // Signed out, so any path that reaches the sign-in calls acquireToken.
+        function setup() {
+            const http = { get: ok(), put: ok(), del: ok(), post: ok() };
+            const acquireToken = jest.fn().mockResolvedValue({
+                access_token: 'new-token', refresh_token: 'ref', expires_at: Date.now() + 300000,
+            });
+            registerWithOptions({ httpClient: http, acquireToken, _tokenStateModule: createIsolatedTokenState() });
+            const { readRegistration } = require('./helpers/mockRegistration');
+            return { http, acquireToken, ...readRegistration(server) };
+        }
+
+        test('restore of a locked backup → sent to the dashboard, no sign-in, no request', async () => {
+            const { handler, http, acquireToken } = setup();
+            const result = await handler({ action: 'restore', file: LOCKED });
+
+            expect(result.isError).toBe(true);
+            expect(JSON.parse(result.content[0].text)).toEqual({
+                success: false,
+                error: "This backup is locked with the owner's recovery key. Restore it in the Relayer's dashboard: Configure, Backup tab, Restore on its row. The key is entered there; don't ask for it here.",
+            });
+            expect(acquireToken).not.toHaveBeenCalled();
+            for (const method of Object.values(http)) expect(method).not.toHaveBeenCalled();
+        });
+
+        test('delete of a locked backup and restore of an unlocked one are sent', async () => {
+            const { handler, http } = setup();
+            const deleted = await handler({ action: 'delete', file: LOCKED });
+            const restored = await handler({ action: 'restore', file: '1761955200000.zip' });
+
+            expect(deleted.isError).toBeUndefined();
+            expect(http.del.mock.calls).toEqual([[
+                'http://localhost:8888/api/v1/backup/remove',
+                { headers: { keycloaktoken: 'new-token' }, data: { file: LOCKED } },
+            ]]);
+            expect(restored.isError).toBeUndefined();
+            expect(http.put.mock.calls).toEqual([[
+                'http://localhost:8888/api/v1/backup/restore',
+                { file: '1761955200000.zip' },
+                { headers: { keycloaktoken: 'new-token' } },
+            ]]);
+        });
+
+        test('the tool has no field for a key', () => {
+            expect(Object.keys(setup().schema)).toEqual(['action', 'file', 'components']);
+        });
+    });
+
+    describe('what a failure says', () => {
+        const DISABLED = 'Backups are disabled. Enable them with update_settings {"BACKUP_ENABLED": true} first.';
+        const DELETE_BUSY = 'A backup is running, so nothing was deleted. Try again when it finishes.';
+        const RESTORE_BUSY = 'The backups here are being locked. Nothing was changed. Try again when that ends.';
+        const NOT_LOCKED = 'The backup could not be locked, so none was made. Try again.';
+        const seeLog = (action) => `Backup ${action} failed. See server log for detail.`;
+
+        test.each([
+            ['delete, 409', { action: 'delete', file: 'a.zip' }, 409,
+                { success: false, reason: 'backup-in-progress', message: DELETE_BUSY }, DELETE_BUSY],
+            ['restore, 409', { action: 'restore', file: 'a.zip' }, 409,
+                { success: false, reason: 'locking-in-progress', message: RESTORE_BUSY }, RESTORE_BUSY],
+            ['start, 200 with an error text', { action: 'start' }, 200, { success: false, error: NOT_LOCKED }, NOT_LOCKED],
+            ['disabled', { action: 'start' }, 200,
+                { success: false, disabled: true, message: 'Backups currently disabled' }, DISABLED],
+            ['500 with a message', { action: 'delete', file: 'a.zip' }, 500,
+                { success: false, message: 'The backup could not be deleted.' }, seeLog('delete')],
+            ['200 without a text', { action: 'start' }, 200, { success: false, error: true }, seeLog('start')],
+        ])('%s', async (_name, input, status, data, expected) => {
+            const answer = jest.fn().mockResolvedValue({ status, data });
+            registerWithOptions({ httpClient: { get: answer, put: answer, del: answer, post: answer } });
+            const { readRegistration } = require('./helpers/mockRegistration');
+            const result = await readRegistration(server).handler(input);
+
+            expect(result.isError).toBe(true);
+            expect(JSON.parse(result.content[0].text)).toEqual({ success: false, action: input.action, error: expected });
+        });
+    });
+
+    describe('a request that gets no answer', () => {
+        const failure = (code) => Object.assign(new Error(code), { code });
+
+        async function call(input, opts = {}, code = 'ECONNABORTED') {
+            const send = jest.fn().mockRejectedValue(failure(code));
+            registerWithOptions({ httpClient: { get: send, put: send, del: send, post: send }, ...opts });
+            const { readRegistration } = require('./helpers/mockRegistration');
+            const result = await readRegistration(server).handler(input);
+            return { send, result, parsed: JSON.parse(result.content[0].text) };
+        }
+
+        test('start that times out may still be running: not an error, sent once', async () => {
+            const { send, result, parsed } = await call({ action: 'start' });
+
+            expect(result).not.toHaveProperty('isError');
+            expect(parsed).not.toHaveProperty('success');
+            expect(parsed.message).toBe('The backup may still be waiting or running. Check the list before starting another.');
+            expect(send).toHaveBeenCalledTimes(1);
+        });
+
+        test.each([
+            ['delete that times out', { action: 'delete', file: 'a.zip' }, {}, 'ECONNABORTED', 1],
+            ['start that is refused', { action: 'start' }, {}, 'ECONNREFUSED', 1],
+            ['a sign-in before start that times out', { action: 'start' }, {
+                _tokenStateModule: createIsolatedTokenState(),
+                acquireToken: jest.fn().mockRejectedValue(failure('ECONNABORTED')),
+            }, 'ECONNABORTED', 0],
+        ])('%s is a failure', async (_name, input, opts, code, sent) => {
+            const { send, result, parsed } = await call(input, opts, code);
+
+            expect(result.isError).toBe(true);
+            expect(parsed).toEqual({ success: false, error: `Backup ${input.action} failed. See server log for detail.` });
+            expect(send).toHaveBeenCalledTimes(sent);
+        });
+    });
 });

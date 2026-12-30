@@ -124,7 +124,7 @@
     },
     {
       "name": "manage_backups",
-      "description": "List, create, restore, or delete Relayer configuration backups."
+      "description": "List, create, restore, or delete Relayer configuration backups. Locked backups are restored in the Relayer's dashboard."
     },
     {
       "name": "list_buckets",
