@@ -184,6 +184,11 @@ describe('hosted concierge', () => {
         // The Relayer is reachable from the moment it starts, so the firewall comes before the guide.
         expect(local.before).toContain('first close ports 8888 and 9000');
         expect(cloud.before).toContain('close ports 8888 and 9000');
+        // The installer supports these two versions and refuses to run as root.
+        expect(local.about).toContain('On Ubuntu 24.04 or Debian 12 it is one line to paste, signed in as your own user, not root.');
+        // A Relayer already on this computer holds port 8888, so the SSH dashboard would be the wrong one.
+        expect(local.nextSteps[1]).toContain('running on your own computer, stop it first');
+        expect(cloud.nextSteps[2]).toContain('running on your own computer, stop it first');
         // The S3 address comes after the claim, because it answers only then.
         expect(local.nextSteps[0]).toContain('claim the Relayer. XNS Flow asks for a card at this step');
         expect(local.nextSteps[2]).toContain('http://localhost:9000');

@@ -26,14 +26,14 @@ const RELAYER_OPTIONS = [
     {
         id: 'existing_server',
         where: 'A server or always-on machine you already have.',
-        needs: 'One line to paste on Ubuntu or Debian; Docker on anything else.',
+        needs: 'One line to paste on Ubuntu 24.04 or Debian 12; Docker on anything else.',
         fits: 'Agents, apps and backup tools on your own network.',
         setupTarget: 'local',
     },
     {
         id: 'this_computer',
         where: 'The computer you are working on.',
-        needs: 'Mac, Windows or Linux. The steps cover Docker too.',
+        needs: 'Mac, Windows or Linux. The guide covers installing Docker.',
         fits: 'Trying XNS, or apps that run on the same machine.',
         setupTarget: 'local',
     },

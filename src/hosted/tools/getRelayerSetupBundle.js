@@ -15,6 +15,9 @@ const CLAIM = 'sign in with your XNS account and claim the Relayer. XNS Flow ask
 
 const CLOSE_PORTS = 'close ports 8888 and 9000 in your provider\'s firewall. Docker opens ports past the server\'s own firewall.';
 
+// Both use port 8888, so with one already running here localhost opens the wrong dashboard.
+const STOP_LOCAL = 'If a Relayer is running on your own computer, stop it first.';
+
 // Cloudflare's proxy does not carry port 9443, so the record has to point straight at the server.
 const DNS_ONLY = 'On Cloudflare, set the record to DNS only.';
 const CERTIFICATE = 'Then set the domain up on the dashboard\'s Certificates page (automatic for a domain on Cloudflare, or upload your own certificate) and open port 9443.';
@@ -24,11 +27,11 @@ const ADD_HTTPS = `point a domain you own at that machine with a DNS A record. $
 const GUIDES = {
     local: {
         guide: LOCAL_GUIDE,
-        about: 'For Ubuntu, Debian, Mac, Windows and other Linux. On Ubuntu or Debian it is one line to paste; everywhere else, install Docker first and the guide gives you the files.',
+        about: 'For Ubuntu, Debian, Mac, Windows and other Linux. On Ubuntu 24.04 or Debian 12 it is one line to paste, signed in as your own user, not root. On everything else the guide has you install Docker, then gives you the files.',
         before: `On a server with a public address, first ${CLOSE_PORTS}`,
         nextSteps: [
             `Open http://localhost:8888 (for a server on your own network, use its address in place of localhost), ${CLAIM}`,
-            `For a server with a public address, keep ports 8888 and 9000 closed and open the dashboard over SSH. The cloud server guide shows how: ${CLOUD_GUIDE.url}`,
+            `For a server with a public address, keep ports 8888 and 9000 closed and open the dashboard over SSH. ${STOP_LOCAL} The cloud server guide shows how: ${CLOUD_GUIDE.url}`,
             'Your S3 address is then http://localhost:9000 on that machine, and http://<its address>:9000 from others on your network. Create an access key in the dashboard and connect your tools.',
             `For https, ${ADD_HTTPS}`,
         ],
@@ -40,7 +43,7 @@ const GUIDES = {
         nextSteps: [
             'In your provider\'s firewall, open port 22 to your own address, and ports 80 and 443 to everyone if you set a domain. Keep the other ports closed.',
             `If you set a domain, add a DNS A record that points it to the server's address. ${DNS_ONLY}`,
-            `Give the server a few minutes to install. Then open the dashboard over SSH, as the guide shows, ${CLAIM}`,
+            `Give the server a few minutes to install. ${STOP_LOCAL} Then open the dashboard over SSH, as the guide shows, ${CLAIM}`,
             'If the dashboard does not open, the guide shows where to read the install log.',
             'With a domain, your S3 address is https://<your domain>. Without one, it is http://localhost:9000 on the server itself.',
             `To add https later, ${ADD_HTTPS}`,

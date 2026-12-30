@@ -351,6 +351,8 @@
       // What to do before starting is about servers, so it is left out for the person's own computer.
       ownComputer ? null : el('p', { class: 'muted', text: str(bundle.before) }),
       guide.url ? linkButton(str(guide.label), guide.url, 'main') : null,
+      // As text too, for a host that never answers the request to open a link.
+      guide.url ? el('p', { class: 'muted small', text: str(guide.url) }) : null,
     ].filter(Boolean);
     panel.replaceChildren.apply(panel, [el('h3', { text: where })].concat(body, [
       el('h3', { text: 'Then' }),
@@ -396,7 +398,7 @@
       el('p', { text: str(tools.keys) }),
       el('p', { text: str(tools.otherApps) }),
       el('p', { text: str(cli.what) }),
-      cli.guide ? linkButton('Get the xns command-line tool', cli.guide) : null,
+      cli.guide ? el('div', { class: 'row' }, [linkButton('Get the xns command-line tool', cli.guide)]) : null,
       el('p', { class: 'muted', text: str(cli.signIn) }),
       el('p', { class: 'muted small', text: str(tools.address) }),
       el('div', { class: 'row' }, [

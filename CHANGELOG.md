@@ -8,6 +8,8 @@
   guide", links to the published guide for a new cloud server or a machine you already have, with what to do before and
   after it. `set_up_xns_account` links to the guide for the xns command-line tool.
 - The hosted connector's instructions tell Claude to hand over the guide and never to run what the tools return.
+- Hosted connector: the steps say which systems the one-line install supports, and to stop a Relayer on your own
+  computer before opening a server's dashboard over SSH. The guide's address is also shown as text.
 
 ### Removed
 
