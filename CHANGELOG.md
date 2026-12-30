@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.24.0] — 2026-12-29
+
+### Added
+
+- `manage_backups` knows a locked backup, a file whose name ends in `.age`. Restore on one answers that it is restored on
+  the dashboard's Backup tab, where the owner enters the recovery key. The key is never asked for here. List, start and
+  delete work as before.
+
+### Changed
+
+- A refused backup, restore or delete gives the Relayer's own reason, for example that another backup is running. It
+  said only that the action failed.
+- `manage_backups` no longer says backups must be enabled before one can be listed or started.
+
+### Fixed
+
+- A start or restore that outlasts the request answers that it may still be running and what to check first. It was
+  reported as failed, which invited a second one.
+
 ## [0.23.4] — 2026-12-29
 
 ### Changed
