@@ -11,6 +11,37 @@ const RELAYER_UI_BASE = 'http://localhost:8888';
 // restores everything in the archive.
 const COMPONENTS = ['db', 'conf', 'hostio', 'samba'];
 
+// The ending of a backup locked with the owner's recovery key.
+const LOCKED_ENDING = '.age';
+
+// The Relayer's own sentence for a refusal, or undefined when it sent none. Text of several
+// lines is a program's output, which older Relayers passed on.
+const serverSentence = (data) => [data?.message, data?.error]
+    .find((text) => typeof text === 'string' && text.trim() !== '' && !/[\r\n]/.test(text.trim()));
+
+// The request went out whole and no answer came: a timeout, or a connection that was cut.
+// One that is still connecting when the time is up has sent nothing.
+const sentUnanswered = (err) => {
+    const request = err.request?._currentRequest ?? err.request; // follow-redirects wraps it
+    return !err.response && request?.writableFinished === true;
+};
+
+// A proxy between here and the Relayer stopped waiting, or lost it.
+const isProxyError = ({ status, data }) => (status === 502 || status === 504) && serverSentence(data) === undefined;
+
+const NO_ANSWER = {
+    start: 'The Relayer has not said how the backup ended. It may still be waiting or running, or it may have failed. Look for a new file in the list in a few minutes, before starting another. If none comes, the Relayer\'s log says why.',
+    restore: 'The Relayer has not said how the restore ended. It may still be running, or it may have failed. Don\'t restore again or restart anything yet. Give it a few minutes, then check the files and settings; the Relayer\'s log says how the restore ended.',
+};
+
+// `file` is null once that backup is gone.
+const unfinishedRestore = ({ at, file, parts }) => {
+    const how = file === null
+        ? 'That backup is gone, so to finish it, restore another one with every component.'
+        : `To finish it, restore ${file} again with these components: ${parts.join(', ')}.`;
+    return ` The restore of ${file ?? 'a backup'} on ${new Date(at).toISOString()} did not finish. ${how}`;
+};
+
 /**
  * Tool 15: manage_backups
  * One verb, four actions over relayer-ui's backup API:
@@ -32,7 +63,7 @@ module.exports = function registerManageBackups(server, options = {}) {
         'manage_backups',
         {
             title: 'Manage backups',
-            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. Backups must be enabled (BACKUP_ENABLED) for list/start.',
+            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. A locked backup (name ending in .age) is restored in the Relayer\'s dashboard, on the Backup tab under Configure, where the owner enters the recovery key; never ask for the key.',
             inputSchema: {
                 action: z.enum(['list', 'start', 'restore', 'delete'])
                     .describe('Backup operation to perform.'),
@@ -41,7 +72,7 @@ module.exports = function registerManageBackups(server, options = {}) {
                 file: z.string().trim().min(1).regex(/^[A-Za-z0-9._-]+$/, 'file must be an archive name from action "list" — no path separators')
                     .refine((v) => !v.includes('..'), 'file must not contain ".."')
                     .optional()
-                    .describe('Archive file name from list (e.g. "1718000000000.zip"). Required for restore and delete.'),
+                    .describe('Archive file name from list (e.g. "1718000000000.zip"). Required for restore and delete. A name ending in .age is a locked backup: it can be deleted here but not restored.'),
                 // An explicitly EMPTY array previously collapsed to a full restore,
                 // identical to omitting the field — a destructive surprise for a caller
                 // that filtered its selection down to nothing (MR !33). Omit the field to
@@ -70,6 +101,21 @@ module.exports = function registerManageBackups(server, options = {}) {
                     };
                 }
 
+                // The key must not pass through the assistant, so this tool has no field for it
+                // and does not send a restore of a locked backup.
+                if (action === 'restore' && file.endsWith(LOCKED_ENDING)) {
+                    return {
+                        content: [{
+                            type: 'text',
+                            text: JSON.stringify({
+                                success: false,
+                                error: "This backup is locked with the owner's recovery key. Restore it in the Relayer's dashboard: Configure, Backup tab, Restore on its row. The key is entered there; don't ask for it here.",
+                            }),
+                        }],
+                        isError: true,
+                    };
+                }
+
                 let token = await ensureToken();
 
                 const send = async (tok) => {
@@ -91,15 +137,48 @@ module.exports = function registerManageBackups(server, options = {}) {
                     }
                 };
 
-                let { status, data } = await send(token);
+                // The Relayer answers a start or a restore once it is done, so no answer is
+                // not a failure. Calling it one invites a second one.
+                const attempt = async (tok) => {
+                    try {
+                        const answer = await send(tok);
+                        if (!(action in NO_ANSWER) || !isProxyError(answer)) return answer;
+                        console.error(`[manage_backups] ${action}: no answer from the Relayer (HTTP ${answer.status})`);
+                    } catch (err) {
+                        if (!(action in NO_ANSWER) || !sentUnanswered(err)) throw err;
+                        console.error(`[manage_backups] ${action}: no answer from the Relayer (${err.message})`);
+                    }
+                    return { unanswered: true };
+                };
+
+                let { status, data, unanswered } = await attempt(token);
                 if (status === 401) {
                     token = await tokenMgr.reauth();
-                    ({ status, data } = await send(token));
+                    ({ status, data, unanswered } = await attempt(token));
                 }
 
-                if (status >= 400 || data?.success === false) {
+                if (unanswered) {
+                    return {
+                        content: [{ type: 'text', text: JSON.stringify({ action, message: NO_ANSWER[action] }, null, 2) }],
+                    };
+                }
+
+                // A redirect or a web page comes from something else at that address.
+                const fromRelayer = data !== null && typeof data === 'object';
+                if (status < 200 || status >= 300 || !fromRelayer || data.success === false) {
                     const detail = data?.message || data?.error || `HTTP ${status}`;
                     console.error(`[manage_backups] ${action} failed: ${detail}`);
+                    // A refusal, or a 200 that reports a failure, carries a sentence written
+                    // for the user. A server error's text stays in the log.
+                    let reason = status < 500 ? serverSentence(data) : undefined;
+                    if (status < 400 && !fromRelayer) {
+                        reason = `Backup ${action} failed: that address did not answer as a Relayer. Check XNS_RELAYER_URL, http or https included.`;
+                    } else if (action === 'restore' && data?.reason === 'restore-in-progress') {
+                        // Its own sentence says to try again, but it may be this caller's first request.
+                        reason = 'A restore is already running, so this one didn\'t start. If it is the one you asked for, don\'t send it again.';
+                    } else if (action === 'delete' && status === 200 && reason === undefined) {
+                        reason = 'The backup was not deleted. List the backups again: it may be gone, or locked since, which adds .age to its name.';
+                    }
                     return {
                         content: [{
                             type: 'text',
@@ -110,7 +189,7 @@ module.exports = function registerManageBackups(server, options = {}) {
                                 // agent to the fix instead of a dead end.
                                 error: data?.disabled
                                     ? 'Backups are disabled. Enable them with update_settings {"BACKUP_ENABLED": true} first.'
-                                    : `Backup ${action} failed. See server log for detail.`,
+                                    : reason ?? `Backup ${action} failed. See server log for detail.`,
                             }, null, 2),
                         }],
                         isError: true,
@@ -127,10 +206,16 @@ module.exports = function registerManageBackups(server, options = {}) {
                     result.message = result.files.length
                         ? 'Backup archives listed. Use the name field for restore/delete.'
                         : 'No backup archives found yet. Use action "start" to create one.';
+                    if (data.restoreUnfinished) {
+                        result.message += unfinishedRestore(data.restoreUnfinished);
+                    }
                 } else if (action === 'start') {
                     result.message = 'Backup started. It appears in the list when finished.';
                 } else if (action === 'restore') {
                     result.message = 'Restore initiated — services restart as part of the restore. Verify recovery with check_relayer_health.';
+                    if (data.otherCostCenter) {
+                        result.message += ` The backup was made under the cost center ${data.otherCostCenter}, and this Relayer is under another one. Its tenants are listed once this Relayer is changed to that cost center.`;
+                    }
                 } else {
                     result.file = file;
                     result.message = 'Backup archive deleted.';

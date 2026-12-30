@@ -139,7 +139,7 @@ No separate install step required — npx fetches the package on demand.
 | 12 | `describe_settings` | List the adjustable settings — worker/concurrency tuning, backup schedule, cost center (CCID) — with current values, defaults, and guidance. The MCP deliberately exposes only this curated set, never the full advanced catalog. |
 | 13 | `update_settings` | Apply a map of setting changes (whitelist-enforced). Returns `require_restart`. **Requires relayer-ui >= 3.43.3** — older servers can clobber the database password on config round-trips. |
 | 14 | `restart_service` | Restart `hostio`, `gateway`, `s3gateway`, `database`, or all services. Disruptive; pairs with `check_relayer_health` to verify recovery. |
-| 15 | `manage_backups` | List / start / restore / delete configuration backups. Restore is destructive and supports selective components (`db`, `conf`, `hostio`, `samba`). |
+| 15 | `manage_backups` | List / start / restore / delete configuration backups. Restore is destructive and supports selective components (`db`, `conf`, `hostio`, `samba`). A backup locked with your recovery key (`.zip.age`) is restored on the dashboard's Backup tab, so the key stays with you. |
 | 16 | `list_buckets` | List the buckets in the account, with creation dates. Read-only. |
 | 17 | `list_objects` | List objects in a bucket one page at a time, with `prefix`, `delimiter` (`/` gives folders as `common_prefixes`), `max_keys` and `continuation_token`. Read-only. |
 | 18 | `head_object` | Size, content type, last-modified date and ETag of one object, without downloading it. Read-only. |
