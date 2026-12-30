@@ -39,7 +39,7 @@ module.exports = function registerManageBackups(server, options = {}) {
         'manage_backups',
         {
             title: 'Manage backups',
-            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. Backups must be enabled (BACKUP_ENABLED) for list/start. A locked backup (name ending in .age) is restored in the Relayer\'s dashboard, on the Backup tab under Configure, where the owner enters the recovery key; never ask for the key.',
+            description: 'Manage Relayer configuration backups: list archives, start a backup, restore from an archive, or delete one. Restore OVERWRITES current state and restarts services — always confirm with the operator and state which archive and components first. A locked backup (name ending in .age) is restored in the Relayer\'s dashboard, on the Backup tab under Configure, where the owner enters the recovery key; never ask for the key.',
             inputSchema: {
                 action: z.enum(['list', 'start', 'restore', 'delete'])
                     .describe('Backup operation to perform.'),

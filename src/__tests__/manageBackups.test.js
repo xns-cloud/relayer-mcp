@@ -170,6 +170,8 @@ describe('manage_backups', () => {
         const { description } = readRegistration(server);
         expect(description).toMatch(/OVERWRITES/);
         expect(description).toContain('confirm');
+        // Backups run by hand whatever the schedule setting is.
+        expect(description).not.toContain('BACKUP_ENABLED');
     });
 
     describe('locked backups', () => {
