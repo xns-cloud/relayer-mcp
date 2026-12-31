@@ -13,6 +13,7 @@ COPY hosted/package.json hosted/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src/lib/nodeVersion.js ./src/lib/nodeVersion.js
+COPY src/lib/hostSystem.js ./src/lib/hostSystem.js
 # src/hosted/data holds read-only copies of the price lists;
 # src/hosted/data/SOURCES.md says where each came from.
 COPY src/hosted ./src/hosted
