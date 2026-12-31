@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const { createDockerUtil, redactEndpoint, classifyDockerFailure, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, resolveInstallDir, adviceFor } = require('../lib/hostSystem');
+const { hostSystem, pathsOf, resolveInstallDir, needsDockerDesktopMounts, adviceFor } = require('../lib/hostSystem');
 const { validateHostAllowlist } = require('../lib/hostAllowlist');
 
 const BIND_ADDRESS_HELP = 'bind_address must be empty (all interfaces), an IPv4 address (e.g. "127.0.0.1"), or a bracketed IPv6 address (e.g. "[::1]") — the Compose ports host component is an IP address, not a hostname';
@@ -244,6 +244,31 @@ function tempFolderMessage(tmpDir) {
 
 function folderRefusedMessage(dir) {
     return `The folder ${dir} can't be written to, so nothing was installed. Run install_relayer again with install_path set to a folder you can write to.`;
+}
+
+// A mount in the short syntax: the dash, a quote if there is one, then source:target
+// and its options. The rest of the line (closing quote, comment) stays as it is.
+const HOST_MNT_LINE = /^[ \t]*-[ \t]+["']?\/mnt:\/mnt(?![^\s"':])/;
+const RSLAVE_OPTION = /^([ \t]*-[ \t]+["']?[^\s"'#]+:\/[^\s"':]*:)([a-z,]*\brslave\b[a-z,]*)/i;
+
+/**
+ * The release compose for Docker Desktop: without the /mnt:/mnt mount, and without
+ * rslave on the others. Docker Desktop runs containers in a virtual machine that has
+ * no /mnt of the person's to pass on, and it refuses rslave. Every other line stays
+ * as published.
+ *
+ * DECISION: done here, in the copy this package writes. The published file keeps both
+ * for Linux, where a disk plugged in later has to show up inside the container.
+ */
+function withDockerDesktopMounts(composeText) {
+    return composeText
+        .split('\n')
+        .filter((line) => !HOST_MNT_LINE.test(line))
+        .map((line) => line.replace(RSLAVE_OPTION, (whole, mount, options) => {
+            const kept = options.split(',').filter((option) => option !== 'rslave').join(',');
+            return kept ? mount + kept : mount.slice(0, -1);
+        }))
+        .join('\n');
 }
 
 // Fixed sentences per classified Docker failure (dockerUtil FAILURE_PATTERNS).
@@ -577,6 +602,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 };
 
                 const bindPrefix = bind_address ? `${bind_address}:` : '';
+                const desktopMounts = !compose_url && needsDockerDesktopMounts(system.platform, dockerProbe.operatingSystem);
                 let source;
                 if (compose_url) {
                     // Override path: make the folder, then download a custom
@@ -601,7 +627,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     const portLines = `UI_PORT=${ui_port}\nS3_PORT=${s3_port}\nBIND_ADDRESS=${bindPrefix}\n`;
                     const { composeText, fetchedEnv } = await stageReleaseFiles(bind_address);
                     await makeInstallDir();
-                    await inInstallDir(() => fsp.writeFile(composePath, composeText));
+                    await inInstallDir(() => fsp.writeFile(composePath, desktopMounts ? withDockerDesktopMounts(composeText) : composeText));
                     // The .env holds webhook/SMTP secrets: owner-only. The mode on
                     // writeFile covers a new file; chmod covers one that existed.
                     await inInstallDir(() => fsp.writeFile(envPath, withPortLines(fetchedEnv, portLines), { mode: ENV_FILE_MODE }));
@@ -633,6 +659,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                             compose_path: composePath,
                             install_path: installDir,
                             source,
+                            docker_desktop_mounts: desktopMounts,
                             compose_host: composeCheck ? composeCheck.host : new URL(channelComposeUrl).host,
                             // D5/W5: state the binding at install time, out-of-band, so a
                             // refused connection is explainable later. Two statements, never

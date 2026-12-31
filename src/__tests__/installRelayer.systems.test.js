@@ -1,8 +1,9 @@
 'use strict';
 
 const path = require('path');
-const { systems } = require('./fixtures/contracts/machine-needs.json');
-const { SYSTEMS, osError, install, checkPrerequisites } = require('./helpers/installStandIns');
+const yaml = require('js-yaml');
+const { systems, dockerDesktop } = require('./fixtures/contracts/machine-needs.json');
+const { SYSTEMS, RELEASE_COMPOSE, COMPOSE_URL, ENV_URL, osError, install, checkPrerequisites } = require('./helpers/installStandIns');
 
 const folderIn = (platform) => (platform === 'win32' ? path.win32 : path.posix);
 
@@ -126,6 +127,50 @@ describe('install_relayer on each system', () => {
             expect(disk.writeFile).not.toHaveBeenCalled();
             expect(downloads).toEqual([]);
             expect(composeUp).toBeUndefined();
+        });
+    });
+
+    describe('the mounts of the release compose file', () => {
+        const written = ({ disk, answer }) => disk.files[answer.compose_path];
+        const mountsOf = (text) => Object.values(yaml.load(text).services).flatMap((service) => service.volumes || []);
+        // The published lines, with the two mounts as Docker Desktop takes them.
+        const forDockerDesktop = RELEASE_COMPOSE
+            .replace('      - /mnt:/mnt:rslave\n', '')
+            .replace('      - /:/host:ro,rslave ', '      - /:/host:ro ');
+
+        test.each([
+            ['a Mac', 'darwin', 'Docker Desktop'],
+            ['Windows', 'win32', 'Docker Desktop'],
+            ['Linux with Docker Desktop', 'linux', 'Docker Desktop'],
+        ])('%s → no /mnt and no rslave, every other line as published', async (_label, system, operatingSystem) => {
+            const run = await install(system, { operatingSystem });
+
+            expect(run.downloads).toEqual([COMPOSE_URL, ENV_URL]);
+            expect(written(run)).toBe(forDockerDesktop);
+            const mounts = mountsOf(written(run));
+            expect(mounts).toContain('/:/host:ro');
+            for (const leftOut of dockerDesktop.leftOutOfThePackagesCopy) {
+                const word = leftOut.includes('rslave') ? 'rslave' : '/mnt:/mnt';
+                expect(mounts.filter((mount) => mount.includes(word))).toEqual([]);
+            }
+            expect(run.answer.docker_desktop_mounts).toBe(true);
+        });
+
+        test('Linux with Docker Engine → the file as published', async () => {
+            const run = await install('linux', { operatingSystem: 'Ubuntu 24.04.3 LTS' });
+
+            expect(written(run)).toBe(RELEASE_COMPOSE);
+            expect(run.answer.docker_desktop_mounts).toBe(false);
+        });
+
+        test.each(['darwin', 'win32', 'linux'])('%s, a compose_url → that file as downloaded', async (system) => {
+            const url = 'https://releases.xns.tech/custom/compose.yml';
+            const body = Buffer.from(RELEASE_COMPOSE);
+            const run = await install(system, { args: { compose_url: url }, downloads: { [url]: body } });
+
+            expect(run.downloads).toEqual([url]);
+            expect(body.equals(written(run))).toBe(true);
+            expect(run.answer.docker_desktop_mounts).toBe(false);
         });
     });
 });
