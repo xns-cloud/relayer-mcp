@@ -60,7 +60,7 @@ describe('what a person is told to do', () => {
     };
     const daemonDown = 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?';
     const portTaken = (port) => `Bind for 0.0.0.0:${port} failed: port is already allocated`;
-    const FIVE_MINUTES = 'Relayer installation failed: The download is taking longer than five minutes. Try again: what has arrived is kept. If install_relayer then finds an xns-relayer container, remove the leftover container with docker rm -f xns-relayer and run install_relayer again.';
+    const FIVE_MINUTES = 'Relayer installation failed: The download is taking longer than five minutes. Try again: what has arrived is kept. If install_relayer then finds an xns-relayer container, remove the leftover container with docker rm xns-relayer and run install_relayer again.';
     const killedAtLimit = { 'compose up': { error: { code: null, killed: true, signal: 'SIGTERM' } } };
     const oldContainer = { ps: { stdout: 'xns-relayer\tExited (0) 2 weeks ago\treleases.xns.tech/xns-relayer:release-latest\n' } };
 

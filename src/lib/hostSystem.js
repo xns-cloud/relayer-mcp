@@ -135,7 +135,7 @@ function runsDockerDesktop(platform, operatingSystem) {
     return check ? check(operatingSystem) : false;
 }
 
-const TIME_LIMIT = 'The download is taking longer than five minutes. Try again: what has arrived is kept. If install_relayer then finds an xns-relayer container, remove the leftover container with docker rm -f xns-relayer and run install_relayer again.';
+const TIME_LIMIT = 'The download is taking longer than five minutes. Try again: what has arrived is kept. If install_relayer then finds an xns-relayer container, remove the leftover container with docker rm xns-relayer and run install_relayer again.';
 const WINDOWS_CONTAINERS = {
     detail: 'Docker is set to Windows containers, and the Relayer runs in Linux containers',
     check: 'Docker is set to Windows containers. Switch Docker Desktop to Linux containers, then try again.',
