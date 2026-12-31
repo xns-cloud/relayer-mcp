@@ -4,12 +4,59 @@ const { z } = require('zod');
 const { createHttpClient } = require('../lib/httpClient');
 const { createTokenManager } = require('../lib/ensureToken');
 const { proxyFailure } = require('../lib/proxyError');
+const { readProviderMinimum, describeMinimum, minimumFields, checkSelection } = require('../lib/providerMinimum');
 
 const RELAYER_UI_BASE = 'http://localhost:8888';
 
+const NOTHING_APPLIED = 'Preview only — nothing was applied.';
+
+/** HOSTIO reads an empty expression as all hosts too. */
+function matchesAllHosts(expression) {
+    return ['', 'true'].includes(expression.trim());
+}
+
+/** What to do about a selection that matches too few hosts. */
+function tooFewAdvice(isDefault) {
+    const loading = 'If this Relayer has just started, its host list may still be loading: try again in a few minutes.';
+    return isDefault
+        ? `Both expressions already match every host this Relayer knows of. ${loading}`
+        : `${loading} Otherwise broaden the criteria, or use defaults ("true" for both expressions).`;
+}
+
+function previewMessage(minimum, meetsMinimum, isDefault) {
+    const opening = `${NOTHING_APPLIED} For a VPD selection, ${describeMinimum(minimum)}.`;
+    if (meetsMinimum === true) {
+        return `${opening} This selection meets it. Re-run without dry_run to apply this selection.`;
+    }
+    if (meetsMinimum === false) {
+        return `${opening} This selection does not meet it. ${tooFewAdvice(isDefault)}`;
+    }
+    return `${opening} Whether this selection meets it is not known, so tell the operator that before applying it.`;
+}
+
+/**
+ * The counts for a selection about to be applied, or null when this Relayer
+ * can't evaluate it. HOSTIO then still compiles it and reports its own error.
+ * A request that gets no answer throws, so the selection is not sent.
+ */
+async function evaluateBeforeApply(post, relayerUiBase, minimum) {
+    const { status, data } = await post(`${relayerUiBase}/api/v1/proxy/hostio/evaluate`);
+    const failure = status === 200 ? proxyFailure(data) : `HTTP ${status}`;
+    if (failure) {
+        console.error(`[relayer-mcp] selection not evaluated before applying: ${failure}`);
+        return null;
+    }
+    return checkSelection(data, minimum);
+}
+
 /**
  * Tool 9: configure_vpd
- * AC-18: too-few-hosts 400 → plain re-ask naming 10/20 threshold.
+ * Too few hosts → plain re-ask naming the minimum read from the Relayer
+ * (lib/providerMinimum.js). Never write the number in this file.
+ * HOSTIO checks the data and parity counts separately, so it accepts a
+ * selection whose hosts overlap too much to hold a file, and uploads then fail.
+ * An apply is therefore evaluated first and not sent when it is too small. The
+ * all-hosts default is always sent: it is the way back from a bad selection.
  * AC-19: "use defaults" → configure_vpd("true","true") no further ask.
  * Watch item 1: trigger OIDC re-auth on 401 — never silent failure.
  *
@@ -44,7 +91,7 @@ module.exports = function registerConfigureVpd(server, options = {}) {
         'configure_vpd',
         {
             title: 'Configure host selection (VPD)',
-            description: 'Configure VPD (Virtual Private Datacenter) host selection for the Relayer, or preview it with dry_run. Use defaults ("true" for both expressions) or a CEL expression filtering hosts by tags. The Relayer requires a minimum of 10 data hosts and 20 parity hosts — if too few match, broaden the criteria. Requires OIDC sign-in (same session as get_host_tags).',
+            description: 'Configure VPD (Virtual Private Datacenter) host selection for the Relayer, or preview it with dry_run. Use defaults ("true" for both expressions) or a CEL expression filtering hosts by tags. Preview first: the answer gives the matched counts, the minimum this Relayer is set to, and whether the selection meets it. A selection known to be too small is not applied. Requires OIDC sign-in (same session as get_host_tags).',
             inputSchema: {
                 data_expression: z.string().describe('CEL expression for data host selection. Use "true" for default (all hosts).'),
                 parity_expression: z.string().describe('CEL expression for parity host selection. Use "true" for default (all hosts).'),
@@ -70,23 +117,42 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                     parity: parity_expression,
                 };
 
-                let { status, data } = await http.post(
-                    endpoint,
-                    payload,
-                    { headers: { keycloaktoken: token } },
-                );
-
-                // Watch item 1: 401 → re-auth
-                if (status === 401) {
+                // Watch item 1: 401 → re-auth, once per call
+                let reauthed = false;
+                const signedIn = async (send) => {
+                    const response = await send({ headers: { keycloaktoken: token } });
+                    if (response.status !== 401 || reauthed) return response;
+                    reauthed = true;
                     token = await tokenMgr.reauth();
-                    const retry = await http.post(
-                        endpoint,
-                        payload,
-                        { headers: { keycloaktoken: token } },
-                    );
-                    status = retry.status;
-                    data = retry.data;
+                    return send({ headers: { keycloaktoken: token } });
+                };
+                const get = (url) => signedIn((auth) => http.get(url, auth));
+                const post = (url) => signedIn((auth) => http.post(url, payload, auth));
+
+                const isDefault = matchesAllHosts(data_expression) && matchesAllHosts(parity_expression);
+                let minimumRead;
+                const readMinimum = () => (minimumRead ??= readProviderMinimum(get, relayerUiBase));
+
+                let selection = null;
+                if (!dry_run && !isDefault) {
+                    const minimum = await readMinimum();
+                    selection = minimum ? await evaluateBeforeApply(post, relayerUiBase, minimum) : null;
+                    if (selection?.meets_minimum === false) {
+                        return {
+                            content: [{
+                                type: 'text',
+                                text: JSON.stringify({
+                                    success: false,
+                                    message: `Not applied, the current selection is unchanged. Not enough different hosts match, and uploads would fail: ${describeMinimum(minimum)}. ${tooFewAdvice(false)}`,
+                                    too_few_hosts: true,
+                                    ...selection,
+                                }, null, 2),
+                            }],
+                        };
+                    }
                 }
+
+                const { status, data } = await post(endpoint);
 
                 if (status === 401) {
                     return {
@@ -106,44 +172,49 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                 const proxyErr = proxyFailure(data);
                 if (proxyErr) {
                     if (dry_run && /404/.test(proxyErr)) {
+                        const minimum = await readMinimum();
                         return {
                             content: [{
                                 type: 'text',
                                 text: JSON.stringify({
                                     success: false,
                                     preview_supported: false,
-                                    message: 'This Relayer version does not support VPD preview yet (no evaluate endpoint). Re-run without dry_run to apply directly, or upgrade the Relayer.',
+                                    message: 'This Relayer version does not support VPD preview yet (no evaluate endpoint). Upgrade the Relayer to preview, or re-run without dry_run to apply directly. ' +
+                                        `Whether enough hosts match was not checked: ${describeMinimum(minimum)}.`,
+                                    ...minimumFields(minimum),
                                 }, null, 2),
                             }],
                         };
                     }
+                    const minimum = await readMinimum();
                     return {
                         content: [{
                             type: 'text',
                             text: JSON.stringify({
                                 success: false,
-                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts — the Relayer requires at least 10 data and 20 parity hosts. Broaden the criteria or use defaults ("true" for both expressions).`,
+                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts: ${describeMinimum(minimum)}. ${tooFewAdvice(isDefault)}`,
+                                ...minimumFields(minimum),
                             }, null, 2),
                         }],
                         isError: true,
                     };
                 }
 
-                // AC-18: 400 with too-few-hosts → plain re-ask naming 10/20 threshold
+                // 400 with too-few-hosts → plain re-ask naming the Relayer's minimum
                 if (status === 400) {
                     const msg = typeof data === 'string' ? data : (data.message || data.error || JSON.stringify(data));
                     const isTooFew = /too.few|not enough|insufficient/i.test(msg);
 
                     if (isTooFew) {
+                        const minimum = await readMinimum();
                         return {
                             content: [{
                                 type: 'text',
                                 text: JSON.stringify({
                                     success: false,
-                                    message: `Not enough hosts match your filter. The Relayer requires at least 10 data hosts and 20 parity hosts. Your current expression matched too few hosts. Try broadening your criteria or use defaults ("true" for both expressions).`,
+                                    message: `Not enough hosts match your filter: ${describeMinimum(minimum)}. ${tooFewAdvice(isDefault)}`,
                                     too_few_hosts: true,
-                                    min_data_hosts: 10,
-                                    min_parity_hosts: 20,
+                                    ...minimumFields(minimum),
                                 }, null, 2),
                             }],
                         };
@@ -178,28 +249,32 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                 if (dry_run) {
                     // EvaluateResponse: {data:{matched,count}, parity:{matched,count}}.
                     // Counts only — matched key arrays can be hundreds of pubkeys.
+                    const minimum = await readMinimum();
+                    const checked = checkSelection(data, minimum);
                     return {
                         content: [{
                             type: 'text',
                             text: JSON.stringify({
                                 success: true,
                                 preview: true,
-                                matched_data_hosts: data?.data?.count ?? null,
-                                matched_parity_hosts: data?.parity?.count ?? null,
+                                ...checked,
                                 data_expression,
                                 parity_expression,
-                                message: 'Preview only — nothing was applied. Applying will be rejected if the matched counts fall below the Relayer\'s minimums. Re-run without dry_run to apply this selection.',
+                                message: previewMessage(minimum, checked.meets_minimum, isDefault),
                             }, null, 2),
                         }],
                     };
                 }
 
+                const unchecked = !isDefault && selection?.meets_minimum !== true;
                 return {
                     content: [{
                         type: 'text',
                         text: JSON.stringify({
                             success: true,
-                            message: 'VPD host selection configured successfully. The Relayer will use the specified host preferences for data storage.',
+                            message: 'VPD host selection configured successfully. The Relayer will use the specified host preferences for data storage.'
+                                + (unchecked ? ` Whether enough different hosts match was not checked: ${describeMinimum(await readMinimum())}. Tell the operator.` : ''),
+                            ...selection,
                             data_expression,
                             parity_expression,
                         }, null, 2),

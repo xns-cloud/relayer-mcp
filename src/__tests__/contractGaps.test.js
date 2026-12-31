@@ -181,7 +181,13 @@ describe('T1 Contract-Gap: configureVpd string response body', () => {
                     status: 400,
                     data: 'too few hosts match the expression',
                 }),
-                get: jest.fn(),
+                get: jest.fn().mockResolvedValue({
+                    status: 200,
+                    data: {
+                        current: { HostIO: { HOSTIO_DATA_NUM: 80, HOSTIO_PARITY_NUM: 40 } },
+                        defaults: { HostIO: { HOSTIO_DATA_NUM: { default: 80 }, HOSTIO_PARITY_NUM: { default: 40 } } },
+                    },
+                }),
             },
         });
 
@@ -195,8 +201,8 @@ describe('T1 Contract-Gap: configureVpd string response body', () => {
 
         expect(parsed.success).toBe(false);
         expect(parsed.too_few_hosts).toBe(true);
-        expect(parsed.min_data_hosts).toBe(10);
-        expect(parsed.min_parity_hosts).toBe(20);
+        expect(parsed.min_data_hosts).toBe(80);
+        expect(parsed.min_parity_hosts).toBe(40);
     });
 
     // 400 with a string body that is NOT too-few-hosts (e.g. bad CEL syntax)

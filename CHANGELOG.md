@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.24.1] — 2026-12-31
+
+### Changed
+
+- `configure_vpd` with `dry_run` gives the number of different hosts a selection matches, the minimum the Relayer is set
+  to, and whether the selection meets it.
+- `get_host_tags` still asks for plain-language options first. When the operator asks for the formula or the tag names,
+  the agent shows them.
+
+### Fixed
+
+- `configure_vpd` reads the minimum number of hosts from the Relayer's own settings. It named a fixed 10 data and 20
+  parity hosts, which is lower than Relayers need. When the settings don't confirm the number, it says so and gives none.
+- `configure_vpd` checks a selection before applying it. One that matches too few different hosts to hold a file is not
+  applied, and the current selection stays. It was reported as configured, and uploads then failed. The all-hosts default
+  is always sent.
+
 ## [0.24.0] — 2026-12-29
 
 ### Added
