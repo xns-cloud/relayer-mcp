@@ -1,6 +1,6 @@
 'use strict';
 
-const { generateVerifier, generateChallenge, acquireToken, refreshToken } = require('../lib/oidcAuth');
+const { generateVerifier, generateChallenge, acquireToken, refreshToken, defaultOpenBrowser } = require('../lib/oidcAuth');
 
 describe('oidcAuth', () => {
     describe('PKCE challenge generation', () => {
@@ -406,6 +406,20 @@ describe('oidcAuth', () => {
                     get: jest.fn(),
                 },
             })).rejects.toThrow('Token refresh failed');
+        });
+    });
+
+    describe('opening the browser on Windows', () => {
+        // cmd reads & as the end of a command, so the address must not go through it.
+        test('the whole address reaches the browser as one argument', async () => {
+            const address = 'https://auth.xns.tech/auth/realms/scprime/protocol/openid-connect/auth?client_id=relayer-native&response_type=code&scope=openid&state=abc&code_challenge=def&code_challenge_method=S256';
+            const execFile = jest.fn((cmd, args, cb) => cb(null));
+
+            await defaultOpenBrowser(address, { platform: 'win32', execFile });
+
+            expect(execFile.mock.calls.map(([cmd, args]) => [cmd, args])).toEqual([
+                ['rundll32', ['url.dll,FileProtocolHandler', address]],
+            ]);
         });
     });
 });

@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const { createHttpClient } = require('./httpClient');
+const { hostSystem } = require('./hostSystem');
 
 const DEFAULT_KEYCLOAK_URL = 'https://auth.xns.tech/auth';
 const DEFAULT_REALM = 'scprime';
@@ -250,19 +251,21 @@ function captureAuthCode(opts) {
  * Default browser opener — platform-aware.
  * Uses execFile (not exec) to avoid shell interpolation of the URL.
  * @param {string} url
+ * @param {object} [options] - { platform, execFile } for tests
  * @returns {Promise<void>}
  */
-function defaultOpenBrowser(url) {
-    const { execFile } = require('child_process');
+function defaultOpenBrowser(url, options = {}) {
+    const execFile = options.execFile || require('child_process').execFile;
     return new Promise((resolve, reject) => {
-        const platform = process.platform;
+        const { platform } = hostSystem(options);
         let cmd, args;
         if (platform === 'darwin') {
             cmd = 'open';
             args = [url];
         } else if (platform === 'win32') {
-            cmd = 'cmd';
-            args = ['/c', 'start', '', url];
+            // Not `cmd /c start`: cmd ends the command at the first & in the address.
+            cmd = 'rundll32';
+            args = ['url.dll,FileProtocolHandler', url];
         } else {
             cmd = 'xdg-open';
             args = [url];
@@ -275,4 +278,4 @@ function defaultOpenBrowser(url) {
     });
 }
 
-module.exports = { acquireToken, refreshToken, generateVerifier, generateChallenge, DEFAULT_KEYCLOAK_URL, DEFAULT_REALM, DEFAULT_CLIENT_ID };
+module.exports = { acquireToken, refreshToken, defaultOpenBrowser, generateVerifier, generateChallenge, DEFAULT_KEYCLOAK_URL, DEFAULT_REALM, DEFAULT_CLIENT_ID };
