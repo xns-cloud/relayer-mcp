@@ -45,9 +45,10 @@
 # A job failed? Run it again, from the top down. A step whose work is done ends green:
 #   test, bundle            nothing is out yet
 #   publish, mcp-registry   a version that did arrive ends green
-#   release                 a release that did arrive ends green, and a missing file link is added
+#   release                 a release that did arrive ends green. A missing file link is added, and one
+#                           to another address is changed to the file built here
 #   the run on GitHub       press "Run workflow" there with the tag. It goes on with the same draft,
-#                           or ends green when the release is complete
+#                           or ends green when both files there are the one built here
 #   github-release          its message names what to do on GitHub first
 #   connector-registry      a version that is already listed ends green
 # When a release script itself is at fault, fix it on main and run it by hand from there, for the

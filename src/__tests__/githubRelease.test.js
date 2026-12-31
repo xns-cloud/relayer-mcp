@@ -17,6 +17,13 @@ const NAMES = [contract.file, VERSIONED];
 const LINK = { name: VERSIONED, url: `https://gitlab.com/scpcorp/relayer-mcp/-/jobs/4711/artifacts/raw/${VERSIONED}` };
 const FILE = desktopFile('0.25.0');
 
+const [unchanging, versioned] = NAMES.map((name) => `${GITHUB_DOWNLOADS}/${TAG}/${name}`);
+const deleteThese = (names) => [
+    `Not the file GitLab built, on the GitHub Release ${TAG}: ${names}`,
+    `Delete what is named here at https://github.com/xns-cloud/relayer-mcp/releases/edit/${TAG}, then press Run workflow with ${TAG}: https://github.com/xns-cloud/relayer-mcp/actions/workflows/github-release.yml`,
+    'When that run has passed, run the github-release job on GitLab again.',
+].join('\n');
+
 const everywhere = { npm: 200, registry: 200, gitlab: [LINK], files: { [LINK.url]: FILE }, tags: [TAG] };
 const sent = ({ method, url, body }) => [method, url, body];
 
@@ -64,14 +71,32 @@ describe('the GitHub Release', () => {
         expect(named).toEqual([place]);
     });
 
-    test('a release that is out with both files → nothing written', async () => {
+    describe('a release that is out with both names', () => {
         const assets = NAMES.map((name, i) => ({ id: i + 1, name, state: 'uploaded', size: FILE.length }));
-        const world = web({ ...everywhere, releases: [{ id: 77, tag_name: TAG, draft: false, assets }] });
+        const isOut = { ...everywhere, releases: [{ id: 77, tag_name: TAG, draft: false, assets }] };
+        const byHand = desktopFile('0.25.0-other');
 
-        const { code } = await release(world);
+        test('and the file GitLab built under both → passes, nothing written', async () => {
+            const world = web({ ...isOut, downloads: { [unchanging]: FILE, [versioned]: FILE } });
 
-        expect(code).toBe(0);
-        expect(world.writes()).toEqual([]);
+            const { code } = await release(world);
+
+            expect(code).toBe(0);
+            expect(world.writes()).toEqual([]);
+        });
+
+        test.each([
+            [NAMES.join(', '), { [unchanging]: byHand, [versioned]: byHand }],
+            [VERSIONED, { [unchanging]: FILE, [versioned]: byHand }],
+        ])('and other bytes in %s → fails, says what to delete, and writes nothing', async (names, downloads) => {
+            const world = web({ ...isOut, downloads });
+
+            const { code } = await release(world);
+
+            expect(code).toBe(1);
+            expect(world.lines.error).toEqual([deleteThese(names)]);
+            expect(world.writes()).toEqual([]);
+        });
     });
 
     test('a draft with one file and one broken upload → the same draft, both files anew, then published', async () => {
@@ -123,7 +148,6 @@ describe('the GitHub Release', () => {
 });
 
 describe("the pipeline's check of the GitHub Release", () => {
-    const [unchanging, versioned] = NAMES.map((name) => `${GITHUB_DOWNLOADS}/${TAG}/${name}`);
     const check = async (world) => ({
         code: await checkGithubRelease.main([TAG], world.options),
         said: world.lines.error.join('\n'),
@@ -139,11 +163,11 @@ describe("the pipeline's check of the GitHub Release", () => {
     test.each([
         [contract.file, { [unchanging]: desktopFile('0.24.0'), [versioned]: FILE }],
         [VERSIONED, { [unchanging]: FILE, [versioned]: desktopFile('0.24.0') }],
-    ])('%s holds other bytes → fails and names it', async (name, downloads) => {
+    ])('%s holds other bytes → fails, names it and says to delete it', async (name, downloads) => {
         const { code, said } = await check(web({ ...everywhere, downloads }));
 
         expect(code).toBe(1);
-        expect(said.endsWith(`: ${name}`)).toBe(true);
+        expect(said).toBe(deleteThese(name));
     });
 
     test.each([

@@ -51,11 +51,11 @@ const desktopFile = (version) => zipOf({ 'src/index.js': '// the server\n', 'man
 
 /**
  * The web as a release script finds it. `npm` and `registry` are the status they answer
- * with ('none': no answer). `gitlab` is that status or the release's links. `files` maps
- * an address on GitLab to its bytes. `tags` and `releases` are what GitHub holds.
- * Every request is kept in `calls`; the clock moves only when a script sleeps.
+ * with ('none': no answer). `gitlab` is that status or the release's links, and
+ * `linkChange` the status a changed link gets. `files` maps an address on GitLab to its
+ * bytes. `tags`, `releases` and `downloads` (bytes by address) are what GitHub holds. Every request is kept in `calls`; the clock moves only when a script sleeps.
  */
-function web({ npm = 200, registry = 200, gitlab = 404, files = {}, tags = [], releases = [], downloads = {} } = {}) {
+function web({ npm = 200, registry = 200, gitlab = 404, linkChange = 200, files = {}, tags = [], releases = [], downloads = {} } = {}) {
     const calls = [];
     const lines = { log: [], error: [] };
     let clock = 0;
@@ -109,6 +109,7 @@ function web({ npm = 200, registry = 200, gitlab = 404, files = {}, tags = [], r
         if (files[url]) return new Response(files[url]);
         if (url.startsWith(GITLAB_API)) {
             if (method === 'POST') return json({}, 201);
+            if (method === 'PUT') return linkChange === 200 ? json({ id: 5, ...JSON.parse(body) }) : answerWith(linkChange);
             return Array.isArray(gitlab) ? json({ assets: { links: gitlab } }) : answerWith(gitlab);
         }
         return notFound();

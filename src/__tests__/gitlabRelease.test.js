@@ -37,11 +37,29 @@ describe('the GitLab release', () => {
         }]);
     });
 
-    test('there with its link, of an earlier bundle job → left as it is', async () => {
-        const world = web({ gitlab: [{ ...LINK, url: LINK.url.replace('4711', '4242') }] });
+    test('there with its link → left as it is', async () => {
+        const world = web({ gitlab: [{ id: 5, ...LINK }] });
 
         expect(await run(world)).toBe(0);
         expect(world.writes()).toEqual([]);
+    });
+
+    describe('there with a link to another job\'s file', () => {
+        const elsewhere = { id: 5, ...LINK, url: LINK.url.replace('4711', '4242') };
+
+        test('→ the link is changed to the file the bundle job built', async () => {
+            const world = web({ gitlab: [{ id: 4, name: 'notes', url: 'https://example.com/notes' }, elsewhere] });
+
+            expect(await run(world)).toBe(0);
+            expect(writes(world)).toEqual([{ method: 'PUT', url: `${GITLAB_API}/releases/${TAG}/assets/links/5`, body: LINK }]);
+        });
+
+        test.each([403, 404])('that GitLab does not let it change (%i) → fails and says which link to delete, and where', async (linkChange) => {
+            const world = web({ gitlab: [elsewhere], linkChange });
+
+            expect(await run(world)).toBe(1);
+            expect(world.lines.error.at(-1)).toBe(`The release ${TAG} still leads to ${elsewhere.url}. Delete the link ${FILE_NAME} at https://gitlab.com/scpcorp/relayer-mcp/-/releases/${TAG}/edit, then run this again.`);
+        });
     });
 
     test('there without its link → the link alone is added', async () => {

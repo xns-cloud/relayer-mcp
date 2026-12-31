@@ -8,7 +8,7 @@
 # started the run.
 #
 # Failed, or never started? Press "Run workflow" with the tag. A run goes on where the last
-# one stopped, and ends green when the release is complete.
+# one stopped, and ends green when both files there are the one GitLab built.
 name: GitHub Release
 
 on:

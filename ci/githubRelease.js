@@ -16,12 +16,30 @@ const zlib = require('zlib');
 const { isPresent, gitlabFile, request, checkTag, fileName } = require('./releaseState');
 
 const API = 'https://api.github.com/repos/xns-cloud/relayer-mcp';
+const REPO = 'https://github.com/xns-cloud/relayer-mcp';
+const WORKFLOW = `${REPO}/actions/workflows/github-release.yml`;
 const UNCHANGING_NAME = 'relayer-mcp.mcpb';
 const MINUTE = 60_000;
 const PAGE = 100;
 
 /** The two names the file has on each GitHub Release; the first never changes. */
 const fileNames = (tag) => [UNCHANGING_NAME, fileName(tag)];
+
+/** The bytes at an address; null when nothing is there. */
+async function bytesAt(url, fetch) {
+    const answer = await request(url, { fetch });
+    return answer && Buffer.from(await answer.arrayBuffer());
+}
+
+/** One of the files of a GitHub Release that is out. By its address, which needs no sign-in. */
+const releasedFile = (tag, name, fetch) => bytesAt(`${REPO}/releases/download/${tag}/${name}`, fetch);
+
+/** Throws when a released file is not the one GitLab built. The names alone don't say it: a person may have put other files there. */
+function checkReleasedFiles(tag, released, built) {
+    const wrong = fileNames(tag).filter((name, i) => !released[i]?.equals(built));
+    if (wrong.length === 0) return;
+    throw new Error(`Not the file GitLab built, on the GitHub Release ${tag}: ${wrong.join(', ')}\nDelete what is named here at ${REPO}/releases/edit/${tag}, then press Run workflow with ${tag}: ${WORKFLOW}\nWhen that run has passed, run the github-release job on GitLab again.`);
+}
 
 /** The version in the manifest inside the desktop file, which is a zip archive. */
 function versionInside(file) {
@@ -98,19 +116,20 @@ async function main([tag], options = {}) {
         if (!env.GITHUB_TOKEN) throw new Error('No sign-in to GitHub: set GITHUB_TOKEN.');
         // GitHub makes a missing tag by itself, from the default branch, when a release names it.
         if (!await github(`${API}/git/ref/tags/${tag}`)) throw new Error(`The tag ${tag} is not on GitHub, so no release was made.`);
-        const alreadyOut = () => { log(`The release ${tag} is already out with both files.`); return 0; };
-        if (isComplete(await findRelease())) return alreadyOut();
 
         const address = await waitForOtherPlaces(tag, Number(env.WAIT_MINUTES || 330), { fetch, sleep, now, log });
-        const download = await request(address, { fetch });
-        if (!download) throw new Error(`GitLab has no file at ${address}`);
-        const file = Buffer.from(await download.arrayBuffer());
+        const file = await bytesAt(address, fetch);
+        if (!file) throw new Error(`GitLab has no file at ${address}`);
         const inside = versionInside(file);
         if (`v${inside}` !== tag) throw new Error(`The file at ${address} holds version ${inside}, not ${tag}. Nothing was published.`);
 
-        // Looked up again: the wait can take hours, and a person may have finished the release by hand.
+        // Looked up only now: the wait can take hours, and a person may have finished the release by hand.
         const found = await findRelease();
-        if (isComplete(found)) return alreadyOut();
+        if (isComplete(found)) {
+            checkReleasedFiles(tag, await Promise.all(fileNames(tag).map((name) => releasedFile(tag, name, fetch))), file);
+            log(`The release ${tag} is already out with both files.`);
+            return 0;
+        }
         const release = found || await (await github(`${API}/releases`, 'POST', JSON.stringify({
             tag_name: tag,
             name: tag,
@@ -142,4 +161,4 @@ if (require.main === module) {
     main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }
 
-module.exports = { main, fileNames, versionInside };
+module.exports = { main, fileNames, bytesAt, releasedFile, checkReleasedFiles, WORKFLOW };

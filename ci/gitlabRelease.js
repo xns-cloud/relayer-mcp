@@ -5,8 +5,8 @@
 //   node ci/gitlabRelease.js vX.Y.Z
 //
 // It needs BUNDLE_JOB_ID, the id of the bundle job, and a sign-in: CI_JOB_TOKEN, which
-// every job has, or GITLAB_TOKEN when a person runs it. Run again, it adds what is
-// missing and leaves the rest as it is.
+// every job has, or GITLAB_TOKEN when a person runs it. Run again, it adds a missing link,
+// points one with another address to this job's file, and leaves the rest as it is.
 //
 // DECISION: a script and not the `release:` keyword, which fails when the release is
 // already there. And not `glab`: its sign-in in a script could not be tried before a tag.
@@ -30,9 +30,12 @@ async function main([tag], { env = process.env, fetch, log = console.log, error 
             throw new Error('BUNDLE_JOB_ID is not set, so the release would have no file. It is the id of the bundle job.');
         }
         const auth = signIn(env);
-        const post = (url, body) => request(url, {
-            fetch, method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        }).then((answer) => { if (!answer) throw new Error(`${url} answered 404.`); });
+        const send = async (method, url, body) => {
+            const headers = { ...auth, 'Content-Type': 'application/json' };
+            const answer = await request(url, { fetch, method, headers, body: JSON.stringify(body) });
+            if (!answer) throw new Error(`${url} answered 404.`);
+            return answer;
+        };
 
         const link = {
             name: fileName(tag),
@@ -41,18 +44,30 @@ async function main([tag], { env = process.env, fetch, log = console.log, error 
         };
         const release = await request(`${GITLAB_API}/releases/${tag}`, { fetch, headers: auth });
         if (!release) {
-            await post(`${GITLAB_API}/releases`, {
+            await send('POST', `${GITLAB_API}/releases`, {
                 tag_name: tag,
                 name: tag,
                 description: `MCPB desktop-extension bundle for ${tag}. Install it in Claude Desktop; see CHANGELOG.md for what changed. npm: @xns-cloud/relayer-mcp@${tag}`,
                 assets: { links: [link] },
             });
             log(`Made the release ${tag} with ${link.url}`);
-        } else if ((await release.json()).assets.links.some(({ name }) => name === link.name)) {
+            return 0;
+        }
+        const links = `${GITLAB_API}/releases/${tag}/assets/links`;
+        const there = (await release.json()).assets.links.find(({ name }) => name === link.name);
+        if (!there) {
+            await send('POST', links, link);
+            log(`The release ${tag} was there without its file; added ${link.url}`);
+        } else if (there.url === link.url) {
             log(`The release ${tag} is already there with its file.`);
         } else {
-            await post(`${GITLAB_API}/releases/${tag}/assets/links`, link);
-            log(`The release ${tag} was there without its file; added ${link.url}`);
+            const changed = await send('PUT', `${links}/${there.id}`, link)
+                .then((answer) => answer.json())
+                .catch((err) => { error(err.message); return {}; });
+            if (changed.url !== link.url) {
+                throw new Error(`The release ${tag} still leads to ${there.url}. Delete the link ${link.name} at ${GITLAB_PROJECT}/-/releases/${tag}/edit, then run this again.`);
+            }
+            log(`The release ${tag} led to ${there.url}; its link is now ${link.url}`);
         }
         return 0;
     } catch (err) {
