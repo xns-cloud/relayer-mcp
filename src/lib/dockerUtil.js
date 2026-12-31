@@ -100,6 +100,25 @@ function classifyDockerFailure(err) {
     return { key: match.key, port: bind ? Number(bind[1]) : null };
 }
 
+// A Docker that will answer once it is awake: Docker Desktop starting or paused, or its
+// docker command in a WSL system it is not connected to, which says so on stdout.
+const NOT_AWAKE = /docker desktop is .*(?:starting|unable to start|paused)|request returned (?:5\d\d|internal server error)|activate the WSL integration/i;
+
+/**
+ * Docker's own first error line, fit to show a person: without a password, and cut off
+ * where it names an ssh connection.
+ *
+ * @param {Error} error - Rejection from docker()
+ * @returns {string}
+ */
+function dockerErrorLine(error) {
+    const text = [error.stderr, error.stdout, error.message].find((part) => part && part.trim());
+    const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+    return (lines.find((line) => !/^warning/i.test(line)) || lines[0])
+        .replace(/\bssh[: ].*$/i, 'ssh ***')
+        .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, (url) => redactEndpoint(url));
+}
+
 // Version, OS type and operating system in one call. A daemon that is starting, or a
 // paused Docker Desktop, can hold the call open, so it has its own time limit.
 const DOCKER_INFO_ARGS = ['info', '--format', '{{.ServerVersion}}\t{{.OSType}}\t{{.OperatingSystem}}'];
@@ -109,10 +128,11 @@ const DOCKER_INFO_TIMEOUT_MS = 30000;
  * Ask Docker once whether it can take an install.
  *
  * state is 'ok', 'missing' (no docker command), 'denied' (the daemon refused this
- * user), 'stopped' (no daemon to talk to), 'windows_containers', or 'not_answering'
- * for every other failure: starting, paused, or silent until the time limit. When the
- * daemon itself answers with an error, `docker info` exits 0 all the same: it prints
- * the format with nothing in it, and the error on stderr.
+ * user), 'stopped' (no daemon to talk to), 'windows_containers', 'not_answering'
+ * (starting, paused, or silent until the time limit), or 'failed' for every other
+ * error, which waiting does not cure. When the daemon itself answers with an error,
+ * `docker info` exits 0 all the same: it prints the format with nothing in it, and the
+ * error on stderr.
  * Missing is decided by the spawn code, never by message text: a daemon error can
  * say "no such file or directory" too.
  *
@@ -129,8 +149,9 @@ async function readDockerInfo(docker) {
         return { state: osType === 'windows' ? 'windows_containers' : 'ok', operatingSystem, error: null };
     } catch (error) {
         const states = { permission_denied: 'denied', daemon_stopped: 'stopped' };
-        const state = error?.code === 'ENOENT' ? 'missing' : states[classifyDockerFailure(error)?.key];
-        return { state: state || 'not_answering', operatingSystem: '', error };
+        const state = error.code === 'ENOENT' ? 'missing' : states[classifyDockerFailure(error)?.key];
+        const isNotAwake = error.killed || NOT_AWAKE.test(`${error.stderr}\n${error.stdout}`);
+        return { state: state || (isNotAwake ? 'not_answering' : 'failed'), operatingSystem: '', error };
     }
 }
 
@@ -339,4 +360,4 @@ function createDockerUtil(options = {}) {
     return { docker, composeUp, isContainerRunning, findContainer, containerHostPorts, containerProject, hasMuseToken, getDockerHost };
 }
 
-module.exports = { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure, readDockerInfo };
+module.exports = { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure, dockerErrorLine, readDockerInfo };

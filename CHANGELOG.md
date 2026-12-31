@@ -27,6 +27,10 @@
 
 - On a Mac and on Windows, Docker is found when it was installed while the AI client was open.
 - On Windows, the sign-in page opens with its whole address. It was cut at the first `&`.
+- A Docker error with no advice of its own is shown in Docker's words. It was reported as Docker not running.
+- `check_prerequisites` calls a port in use only when it is, and gives the system's error code when it can't check one.
+- `check_prerequisites` passes the monitoring containers of a Relayer installed in a folder not named `xns-relayer`.
+  It took them for another project's.
 
 ## [0.24.1] — 2026-12-31
 

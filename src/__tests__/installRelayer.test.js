@@ -855,7 +855,7 @@ describe('install_relayer', () => {
             // The folder is created after both downloads are checked.
             expect(execFile.mock.calls.map((c) => c[0])).toEqual(['curl', 'curl']);
             expect(fs.mkdir.mock.invocationCallOrder[0]).toBeGreaterThan(execFile.mock.invocationCallOrder[1]);
-            expect(parsed.error).toBe("Relayer installation failed: The folder /opt/xns-relayer can't be written to, so nothing was installed. Run install_relayer again with install_path set to a folder you can write to.");
+            expect(parsed.error).toBe("Relayer installation failed: The folder /opt/xns-relayer can't be written to, so nothing was started. Run install_relayer again with install_path set to a folder you can write to that ends in xns-relayer.");
             expect(fs.writeFile).not.toHaveBeenCalled();
             expect(result.content[0].text).not.toContain('EACCES');
             expect(errSpy.mock.calls.flat().join(' ')).toContain(RAW);

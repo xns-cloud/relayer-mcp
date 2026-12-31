@@ -4,8 +4,8 @@ const { z } = require('zod');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { createDockerUtil, redactEndpoint, classifyDockerFailure, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, resolveInstallDir, needsDockerDesktopMounts, adviceFor } = require('../lib/hostSystem');
+const { createDockerUtil, redactEndpoint, classifyDockerFailure, dockerErrorLine, readDockerInfo } = require('../lib/dockerUtil');
+const { hostSystem, pathsOf, resolveInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
 const { validateHostAllowlist } = require('../lib/hostAllowlist');
 
 const BIND_ADDRESS_HELP = 'bind_address must be empty (all interfaces), an IPv4 address (e.g. "127.0.0.1"), or a bracketed IPv6 address (e.g. "[::1]") — the Compose ports host component is an IP address, not a hostname';
@@ -242,9 +242,14 @@ function tempFolderMessage(tmpDir) {
     return `The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
 }
 
+// The folder's name matters: Compose takes it as the project's name, which the
+// containers and the volumes that hold the data carry.
 function folderRefusedMessage(dir) {
-    return `The folder ${dir} can't be written to, so nothing was installed. Run install_relayer again with install_path set to a folder you can write to.`;
+    return `The folder ${dir} can't be written to, so nothing was started. Run install_relayer again with install_path set to a folder you can write to that ends in xns-relayer.`;
 }
+
+// The disk is full, or this user's share of it is.
+const DISK_FULL_CODES = ['ENOSPC', 'EDQUOT'];
 
 // A mount in the short syntax: the dash, a quote if there is one, then source:target
 // and its options. The rest of the line (closing quote, comment) stays as it is.
@@ -361,15 +366,16 @@ function hostAdviceReason({ certain, probed, probe, socketAbsent }) {
 }
 
 /**
- * One `docker info` call, read once (see readDockerInfo for its states). Adds the
- * two facts the container advice needs: unreachable, when there is no daemon to talk
- * to, and noCli, when there is no docker command either.
+ * One `docker info` call, read once (see readDockerInfo for its states). Adds
+ * errorLine, Docker's error in one line, and the two facts the container advice needs:
+ * unreachable, when there is no daemon to talk to, and noCli, when there is no docker
+ * command either.
  */
 async function probeDocker(docker) {
     if (typeof docker.docker !== 'function') return { state: 'ok', operatingSystem: '', unreachable: false, noCli: false };
     const { state, operatingSystem, error } = await readDockerInfo(docker);
     if (error) console.error(`[install_relayer] docker info preflight: ${error.message}`);
-    return { state, operatingSystem, unreachable: state === 'missing' || state === 'stopped', noCli: state === 'missing' };
+    return { state, operatingSystem, errorLine: error && dockerErrorLine(error), unreachable: state === 'missing' || state === 'stopped', noCli: state === 'missing' };
 }
 
 // Append the three port lines to a fetched .env, keeping every fetched line.
@@ -493,6 +499,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     missing: advice.dockerMissing,
                     stopped: advice.dockerStopped,
                     not_answering: advice.dockerNotAnswering,
+                    failed: advice.dockerFailed(dockerProbe.errorLine),
                     windows_containers: advice.windowsContainers,
                 }[dockerProbe.state];
                 if (dockerAdvice) {
@@ -520,15 +527,24 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 }
 
                 // A folder that is there and belongs to someone else passes mkdir and
-                // refuses the write, so both end in the same sentence.
+                // refuses the write, so both end in the same sentence. What was written is
+                // removed only from a folder this run made: any other may hold a
+                // Relayer's own files.
+                let madeFolder;
                 const inInstallDir = async (step) => {
                     try {
-                        await step();
+                        return await step();
                     } catch (err) {
-                        throw safeError(folderRefusedMessage(installDir), err);
+                        if (madeFolder) {
+                            for (const file of [composePath, envPath]) await fsp.rm(file, { force: true }).catch(() => {});
+                        }
+                        const message = DISK_FULL_CODES.includes(err.code) ? advice.disk.whileWriting : folderRefusedMessage;
+                        throw safeError(message(installDir), err);
                     }
                 };
-                const makeInstallDir = () => inInstallDir(() => fsp.mkdir(installDir, { recursive: true }));
+                const makeInstallDir = async () => {
+                    madeFolder = await inInstallDir(() => fsp.mkdir(installDir, { recursive: true }));
+                };
 
                 // curl -fsSL -o <outPath> <url> (execFile, no shell) for the release
                 // channel. Rejects with curl's own error; each caller chooses the message.
@@ -602,7 +618,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 };
 
                 const bindPrefix = bind_address ? `${bind_address}:` : '';
-                const desktopMounts = !compose_url && needsDockerDesktopMounts(system.platform, dockerProbe.operatingSystem);
+                const desktopMounts = !compose_url && runsDockerDesktop(system.platform, dockerProbe.operatingSystem);
                 let source;
                 if (compose_url) {
                     // Override path: make the folder, then download a custom
@@ -631,7 +647,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     // The .env holds webhook/SMTP secrets: owner-only. The mode on
                     // writeFile covers a new file; chmod covers one that existed.
                     await inInstallDir(() => fsp.writeFile(envPath, withPortLines(fetchedEnv, portLines), { mode: ENV_FILE_MODE }));
-                    await fsp.chmod(envPath, ENV_FILE_MODE);
+                    await inInstallDir(() => fsp.chmod(envPath, ENV_FILE_MODE));
                     source = 'channel';
                 }
 

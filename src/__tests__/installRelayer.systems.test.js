@@ -45,14 +45,15 @@ describe('install_relayer on each system', () => {
 
     describe('a folder that can\'t be written to', () => {
         const FOLDER = '/srv/relay';
-        const sentence = `Relayer installation failed: The folder ${FOLDER} can't be written to, so nothing was installed. Run install_relayer again with install_path set to a folder you can write to.`;
+        const sentence = `Relayer installation failed: The folder ${FOLDER} can't be written to, so nothing was started. Run install_relayer again with install_path set to a folder you can write to that ends in xns-relayer.`;
 
         test.each([
             ['mkdir gives EACCES', { mkdirError: osError('EACCES') }],
             ['mkdir gives EPERM', { mkdirError: osError('EPERM') }],
             ['mkdir gives EROFS', { mkdirError: osError('EROFS') }],
             ['mkdir gives ENOTDIR', { mkdirError: osError('ENOTDIR') }],
-            ['the folder is there and the first write gives EACCES', { writeError: osError('EACCES') }],
+            ['the folder is there and the first write gives EACCES', { folderIsThere: true, writeErrors: { 'docker-compose.yml': osError('EACCES') } }],
+            ['the folder is new and chmod gives EPERM', { chmodError: osError('EPERM') }],
         ])('%s → names the folder, starts nothing, leaves no file', async (_label, refused) => {
             const { answer, isError, disk, composeUp } = await install('linux', { args: { install_path: FOLDER }, ...refused });
 
@@ -60,6 +61,35 @@ describe('install_relayer on each system', () => {
             expect(answer.error).toBe(sentence);
             expect(composeUp).toBeUndefined();
             expect(disk.files).toEqual({});
+        });
+    });
+
+    describe('a disk that fills up while the files are written', () => {
+        const FOLDER = '/srv/relay';
+        const noSpace = `Relayer installation failed: No space is left on the disk that holds ${FOLDER}, so nothing was started. `;
+        const onLinux = `${noSpace}Free up space there (df -h shows what is left), then run install_relayer again.`;
+        const elsewhere = `${noSpace}Free up space there, then run install_relayer again.`;
+
+        test.each([
+            ['linux', 'mkdir', { mkdirError: osError('ENOSPC') }, onLinux],
+            ['linux', 'the compose file', { writeErrors: { 'docker-compose.yml': osError('ENOSPC') } }, onLinux],
+            ['linux', 'the .env', { writeErrors: { '.env': osError('ENOSPC') } }, onLinux],
+            ['linux', 'the .env, past this user\'s quota', { writeErrors: { '.env': osError('EDQUOT') } }, onLinux],
+            ['darwin', 'the .env', { writeErrors: { '.env': osError('ENOSPC') } }, elsewhere],
+            ['win32', 'the .env', { writeErrors: { '.env': osError('ENOSPC') } }, elsewhere],
+        ])('%s, no room for %s → says the disk is full, starts nothing, leaves no file in a new folder', async (system, _label, full, sentence) => {
+            const { answer, isError, disk, composeUp } = await install(system, { args: { install_path: FOLDER }, ...full });
+
+            expect(isError).toBe(true);
+            expect(answer.error).toBe(sentence);
+            expect(composeUp).toBeUndefined();
+            expect(disk.files).toEqual({});
+        });
+
+        test('nothing is removed from a folder that was there', async () => {
+            const { disk } = await install('linux', { args: { install_path: FOLDER }, folderIsThere: true, writeErrors: { '.env': osError('ENOSPC') } });
+
+            expect(Object.keys(disk.files)).toEqual([`${FOLDER}/docker-compose.yml`]);
         });
     });
 
@@ -73,6 +103,10 @@ describe('install_relayer on each system', () => {
         const starting = 'request returned 500 Internal Server Error for API route and version http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.51/info, check if the server supports the requested API version';
         const unable = 'Error response from daemon: Docker Desktop is unable to start';
         const paused = 'Error response from daemon: Docker Desktop is manually paused. Unpause it through the Whale menu or Dashboard.';
+        // What Docker Desktop's docker command says in a WSL system it is not connected to.
+        const notInThisWsl = "The command 'docker' could not be found in this WSL 2 distro.\nWe recommend to activate the WSL integration in Docker Desktop settings.\n";
+        const tooNew = 'Error response from daemon: client version 1.54 is too new. Maximum supported API version is 1.43';
+        const failedSentence = `Docker gives an error. When docker info works in a terminal, try again. Docker says: ${tooNew}`;
         // docker info with a format exits 0 when the error came from the daemon: it
         // prints the format with nothing in it, and the error on stderr.
         const answersWith = (stderr) => ({ stdout: '\t\t\n', stderr });
@@ -82,17 +116,20 @@ describe('install_relayer on each system', () => {
             stopped: "Docker isn't running. Open Docker Desktop, wait until it says it is running, then try again.",
             notAnswering: "Docker isn't answering yet. Wait until Docker Desktop says it is running, or resume it if it is paused, then try again.",
             windowsContainers: 'Docker is set to Windows containers. Switch Docker Desktop to Linux containers, then try again.',
+            failed: failedSentence,
         };
+        const onDockerDesktop = 'With Docker Desktop, open it instead, and in WSL turn on its WSL integration.';
         const linuxCheck = {
             missing: 'Run the one-command install, which installs Docker, the compose plugin and the Relayer: curl -fsSL https://releases.xns.tech/relayer/install.sh | sh (Ubuntu 24.04 or Debian 12). To install on a different persistent machine, run this MCP on that machine (a Docker host with Node.js 24) rather than pointing at it remotely.',
-            stopped: 'Start the Docker daemon: sudo systemctl start docker',
-            notAnswering: "Docker isn't answering. See why with sudo systemctl status docker, then try again.",
+            stopped: `Start the Docker daemon: sudo systemctl start docker. ${onDockerDesktop}`,
+            notAnswering: `Docker isn't answering. See why with sudo systemctl status docker, then try again. ${onDockerDesktop}`,
             windowsContainers: desktop.windowsContainers,
+            failed: failedSentence,
         };
         const linuxInstall = {
             ...linuxCheck,
             missing: 'Docker is not installed on this machine. Run the one-command install, which installs Docker, the compose plugin and the Relayer: curl -fsSL https://releases.xns.tech/relayer/install.sh | sh (Ubuntu 24.04 or Debian 12).',
-            stopped: 'Docker is not running on this machine. Start it with sudo systemctl start docker, then run install_relayer again.',
+            stopped: `Docker is not running on this machine. Start it with sudo systemctl start docker, then run install_relayer again. ${onDockerDesktop}`,
         };
         const sentences = {
             darwin: { check: desktop, install: desktop },
@@ -109,9 +146,10 @@ describe('install_relayer on each system', () => {
             ['paused', 'notAnswering', answersWith(paused)],
             ['silent until the time limit', 'notAnswering', { error: { code: null, killed: true, signal: 'SIGTERM' } }],
             ['set to Windows containers', 'windowsContainers', { stdout: '28.5.1\twindows\tDocker Desktop\n' }],
+            ['failing with an error of its own', 'failed', answersWith(`WARNING: Error loading config file\n${tooNew}\n`)],
         ].map((row) => [system, ...row]);
 
-        test.each([...states('darwin'), ...states('win32'), ...states('linux')])('%s, Docker is %s → says what to do and touches nothing', async (system, _label, state, info) => {
+        test.each([...states('darwin'), ...states('win32'), ...states('linux'), ['linux', 'not connected to this WSL system', 'notAnswering', { error: failed, stdout: notInThisWsl }]])('%s, Docker is %s → says what to do and touches nothing', async (system, _label, state, info) => {
             const { answer, isError, disk, downloads, composeUp, execFile } = await install(system, { docker: { info } });
             const { check, failed: failedChecks } = await checkPrerequisites(system, { docker: { info, ps: info } });
 
@@ -127,6 +165,18 @@ describe('install_relayer on each system', () => {
             expect(disk.writeFile).not.toHaveBeenCalled();
             expect(downloads).toEqual([]);
             expect(composeUp).toBeUndefined();
+        });
+
+        test.each(states('darwin'))('%s, Docker is %s → only a check that Docker was asked for has an answer', async (system, _label, state, info) => {
+            const { check, failed: failedChecks } = await checkPrerequisites(system, { docker: { info, ps: info, port: info }, portFree: async () => false });
+            const skipped = (what) => ({ passed: true, skipped: true, detail: `${what} check skipped — Docker could not be asked (see docker).` });
+            const nothingRuns = ['missing', 'stopped'].includes(state);
+
+            expect(check('existing_install')).toMatchObject(skipped('Existing-install'));
+            expect(failedChecks).toEqual(nothingRuns ? ['docker', 'port_8888', 'port_9000', 'port_9443'] : ['docker']);
+            for (const port of [8888, 9000, 9443]) {
+                expect(check(`port_${port}`)).toMatchObject(nothingRuns ? { detail: `Port ${port} is already in use` } : skipped(`Port ${port}`));
+            }
         });
     });
 

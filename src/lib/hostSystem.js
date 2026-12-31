@@ -91,8 +91,9 @@ function envKey(env, name) {
     return Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase()).sort()[0];
 }
 
-function dockerDesktopFolders(platform, homedir, env) {
-    if (platform === 'darwin') return ['/usr/local/bin', path.posix.join(homedir, '.docker/bin')];
+function dockerFolders(platform, homedir, env) {
+    // Homebrew's folder on Apple silicon: its docker works with colima, without Docker Desktop.
+    if (platform === 'darwin') return ['/usr/local/bin', '/opt/homebrew/bin', path.posix.join(homedir, '.docker/bin')];
     const localAppData = env[envKey(env, 'LOCALAPPDATA')];
     const programFiles = env[envKey(env, 'ProgramFiles')];
     return [
@@ -102,8 +103,8 @@ function dockerDesktopFolders(platform, homedir, env) {
 }
 
 /**
- * The environment to start docker with on a Mac or on Windows: Docker Desktop's
- * folders go to the end of PATH. An app that was open before Docker Desktop was
+ * The environment to start docker with on a Mac or on Windows: the folders docker is
+ * installed in go to the end of PATH. An app that was open before Docker Desktop was
  * installed still has the old PATH, and an app started from the Mac's Dock never
  * gets the shell's.
  *
@@ -115,7 +116,7 @@ function dockerEnv(env, options) {
     const key = platform === 'win32' ? envKey(env, 'PATH') || 'PATH' : 'PATH';
     const separator = pathsOf(platform).delimiter;
     const present = (env[key] || '').split(separator).filter(Boolean);
-    const added = dockerDesktopFolders(platform, homedir, env).filter((dir) => present.indexOf(dir) === -1);
+    const added = dockerFolders(platform, homedir, env).filter((dir) => present.indexOf(dir) === -1);
     return Object.assign({}, env, { [key]: present.concat(added).join(separator) });
 }
 
@@ -128,13 +129,13 @@ const RUNS_DOCKER_DESKTOP = {
     linux: (operatingSystem) => operatingSystem === 'Docker Desktop',
 };
 
-/** Whether the release compose file needs Docker Desktop's mounts. operatingSystem is `docker info`'s. */
-function needsDockerDesktopMounts(platform, operatingSystem) {
+/** Whether Docker runs in Docker Desktop's virtual machine. operatingSystem is `docker info`'s. */
+function runsDockerDesktop(platform, operatingSystem) {
     const check = RUNS_DOCKER_DESKTOP[platform];
     return check ? check(operatingSystem) : false;
 }
 
-const TIME_LIMIT = 'The download is taking longer than five minutes. Try again: what has arrived is kept.';
+const TIME_LIMIT = 'The download is taking longer than five minutes. Try again: what has arrived is kept. If install_relayer then finds an xns-relayer container, remove the leftover container with docker rm -f xns-relayer and run install_relayer again.';
 const WINDOWS_CONTAINERS = {
     detail: 'Docker is set to Windows containers, and the Relayer runs in Linux containers',
     check: 'Docker is set to Windows containers. Switch Docker Desktop to Linux containers, then try again.',
@@ -150,6 +151,17 @@ function both(detail, sentence) {
     return { detail, check: sentence, install: sentence };
 }
 
+/** For an error of Docker's that has no advice of its own: Docker's words say what is wrong. */
+function dockerFailed(errorLine) {
+    return both('Docker is installed, but docker info gives an error', `Docker gives an error. When docker info works in a terminal, try again. Docker says: ${errorLine}`);
+}
+
+function diskFull(freeUp) {
+    return (dir) => `No space is left on the disk that holds ${dir}, so nothing was started. ${freeUp}, then run install_relayer again.`;
+}
+
+const ON_DOCKER_DESKTOP = 'With Docker Desktop, open it instead, and in WSL turn on its WSL integration.';
+
 const LINUX = {
     dockerMissing: {
         detail: DOCKER_MISSING,
@@ -158,10 +170,11 @@ const LINUX = {
     },
     dockerStopped: {
         detail: DOCKER_STOPPED,
-        check: 'Start the Docker daemon: sudo systemctl start docker',
-        install: 'Docker is not running on this machine. Start it with sudo systemctl start docker, then run install_relayer again.',
+        check: `Start the Docker daemon: sudo systemctl start docker. ${ON_DOCKER_DESKTOP}`,
+        install: `Docker is not running on this machine. Start it with sudo systemctl start docker, then run install_relayer again. ${ON_DOCKER_DESKTOP}`,
     },
-    dockerNotAnswering: both(DOCKER_SILENT, "Docker isn't answering. See why with sudo systemctl status docker, then try again."),
+    dockerNotAnswering: both(DOCKER_SILENT, `Docker isn't answering. See why with sudo systemctl status docker, then try again. ${ON_DOCKER_DESKTOP}`),
+    dockerFailed,
     windowsContainers: WINDOWS_CONTAINERS,
     accessRefused: {
         note: 'the Docker socket refuses this user until the docker group applies (see docker_group)',
@@ -182,10 +195,10 @@ const LINUX = {
         remediation: "Install it from Docker's apt repository: sudo apt-get install docker-compose-plugin",
     },
     disk: {
-        dockerRoot: null,
-        passed: 'At least 10 GB is free on the Docker root and the install dir',
+        passed: (measured) => `At least 10 GB is free on ${measured.map((f) => `the ${f.which}`).join(' and ')}`,
         remediation: (short) => `Free up space until at least 10 GB is free on ${short.map((f) => `${f.path} (${f.which})`).join(' and ')}, then re-run check_prerequisites. Check with: df -h ${short.map((f) => f.path).join(' ')}`,
         whilePulling: 'Docker ran out of disk space while pulling the Relayer images. Free disk space on the filesystem holding the Docker root (docker info --format {{.DockerRootDir}} shows where it is), then run install_relayer again.',
+        whileWriting: diskFull('Free up space there (df -h shows what is left)'),
     },
     port: {
         onRemoteHost: (port) => ` (e.g. ss -tlnp | grep ${port} on that host)`,
@@ -203,10 +216,13 @@ const LINUX = {
     ],
 };
 
+const IMAGES_ON_HOME_DRIVE = 'Docker Desktop keeps its images there, unless they were moved in its settings.';
+
 const MAC = {
     dockerMissing: both(DOCKER_MISSING, "Docker isn't installed. Install Docker Desktop from https://docs.docker.com/desktop/, open it, then try again."),
     dockerStopped: both(DOCKER_STOPPED, "Docker isn't running. Open Docker Desktop, wait until it says it is running, then try again."),
     dockerNotAnswering: both(DOCKER_SILENT, "Docker isn't answering yet. Wait until Docker Desktop says it is running, or resume it if it is paused, then try again."),
+    dockerFailed,
     windowsContainers: WINDOWS_CONTAINERS,
     accessRefused: refusedByDockerDesktop('Quit Docker Desktop, open it again as the user you are signed in as, then try again.'),
     composeMissing: {
@@ -214,10 +230,10 @@ const MAC = {
         remediation: 'Update Docker Desktop to its current version, which brings the compose plugin, then try again.',
     },
     disk: {
-        dockerRoot: 'Docker root check skipped — Docker Desktop keeps its images in a virtual machine on the home drive, which the install dir check measures',
-        passed: 'At least 10 GB is free on the home drive, for the Relayer and for Docker Desktop',
-        remediation: (short) => `Free up space until at least 10 GB is free on the drive that holds ${short.map((f) => f.path).join(' and ')}, then re-run check_prerequisites. Docker Desktop keeps its images on that drive too.`,
+        passed: (measured) => `At least 10 GB is free on the home drive (${measured[0].path}). ${IMAGES_ON_HOME_DRIVE}`,
+        remediation: (short) => `Free up space until at least 10 GB is free on the home drive (${short[0].path}), then re-run check_prerequisites. ${IMAGES_ON_HOME_DRIVE}`,
         whilePulling: 'Docker ran out of disk space while pulling the Relayer images. Free disk space on your home drive, or raise the disk limit in Docker Desktop under Settings, Resources, then run install_relayer again.',
+        whileWriting: diskFull('Free up space there'),
     },
     port: {
         onRemoteHost: () => '',
@@ -230,6 +246,9 @@ const MAC = {
 
 const WINDOWS = Object.assign({}, MAC, {
     accessRefused: refusedByDockerDesktop('Add your account to the docker-users group (Computer Management, Local Users and Groups), sign out and back in, open Docker Desktop, then try again.'),
+    port: Object.assign({}, MAC.port, {
+        cannotCheck: `${MAC.port.cannotCheck} Windows may have reserved the port: netsh interface ipv4 show excludedportrange protocol=tcp lists the ports it keeps.`,
+    }),
     composeFileUrl: 'file:///C:/Users/you/docker-compose.yml',
 });
 
@@ -256,6 +275,6 @@ module.exports = {
     defaultInstallDir,
     resolveInstallDir,
     dockerEnv,
-    needsDockerDesktopMounts,
+    runsDockerDesktop,
     adviceFor,
 };

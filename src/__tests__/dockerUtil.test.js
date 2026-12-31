@@ -1,6 +1,6 @@
 'use strict';
 
-const { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure } = require('../lib/dockerUtil');
+const { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure, dockerErrorLine } = require('../lib/dockerUtil');
 
 describe('parseDockerEndpoint', () => {
     test.each([
@@ -245,6 +245,21 @@ describe('classifyDockerFailure', () => {
     });
 });
 
+describe('dockerErrorLine', () => {
+    test.each([
+        ['the first error line', { stderr: '\nError response from daemon: client version 1.54 is too new.\nSee docker --help\n' }, 'Error response from daemon: client version 1.54 is too new.'],
+        ['not a warning above it', { stderr: 'WARNING: Error loading config file\nError response from daemon: broken\n' }, 'Error response from daemon: broken'],
+        ['a warning when there is nothing else', { stderr: 'WARNING: Error loading config file\n' }, 'WARNING: Error loading config file'],
+        ['stdout when stderr is empty', { stderr: '', stdout: 'no engine here\n' }, 'no engine here'],
+        ['the message when Docker printed nothing', { stderr: '', stdout: '' }, 'docker info failed'],
+        ['no password of an endpoint', { stderr: 'error during connect: Get "http://ana:s3cret@box.lan:2375/v1.51/info": EOF' }, 'error during connect: Get "http://ana:***@box.lan:2375/v1.51/info": EOF'],
+        ['no ssh endpoint', { stderr: 'unable to resolve docker endpoint: ssh://ana@box.lan: no such host' }, 'unable to resolve docker endpoint: ssh ***'],
+        ['no ssh command', { stderr: 'error during connect: Get "http://docker.example.com/v1.51/info": command [ssh -l ana -- box.lan docker system dial-stdio] has exited with exit status 255' }, 'error during connect: Get "http://docker.example.com/v1.51/info": command [ssh ***'],
+    ])('%s', (_label, printed, expected) => {
+        expect(dockerErrorLine(Object.assign(new Error('docker info failed'), printed))).toBe(expected);
+    });
+});
+
 describe('dockerUtil.containerHostPorts', () => {
     test('parses IPv4 and IPv6 bindings into unique host ports', async () => {
         const execFile = jest.fn((cmd, args, opts, cb) => cb(null, [
@@ -355,14 +370,14 @@ describe('the environment docker runs in', () => {
     describe('on a Mac', () => {
         const mac = { platform: 'darwin', homedir: '/Users/ana', env: { PATH: '/usr/bin:/bin', LANG: 'C' } };
 
-        test('PATH also has the folders Docker Desktop puts docker in', async () => {
+        test('PATH also has the folders Docker Desktop and Homebrew put docker in', async () => {
             const { env } = await optionsOf(mac, (docker) => docker.docker(['info']));
-            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/Users/ana/.docker/bin', LANG: 'C' });
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/Users/ana/.docker/bin', LANG: 'C' });
         });
 
         test('compose up has them too, beside its ports', async () => {
             const { env, cwd } = await optionsOf(mac, (docker) => docker.composeUp(COMPOSE, { cwd: '/x', env: { PATH: '/usr/bin:/bin', UI_PORT: '18888' } }));
-            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/Users/ana/.docker/bin', UI_PORT: '18888' });
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/Users/ana/.docker/bin', UI_PORT: '18888' });
             expect(cwd).toBe('/x');
         });
     });

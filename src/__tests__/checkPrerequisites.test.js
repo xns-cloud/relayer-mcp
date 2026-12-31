@@ -966,6 +966,17 @@ describe('check_prerequisites', () => {
                 expect(parsed.success).toBe(true);
             });
 
+            // Compose names the project after the install folder.
+            test.each([
+                ['the Relayer in project relay → its own two pass', { 'xns-relayer': 'relay', prometheus: 'relay', alertmanager: 'relay' }, []],
+                ['the Relayer in project relay → another project\'s fails', { 'xns-relayer': 'relay', prometheus: 'relay', alertmanager: 'monitoring' }, ['fixed_container_names']],
+                ['a Relayer of no project → those of xns-relayer pass', { 'xns-relayer': '', prometheus: 'xns-relayer', alertmanager: 'xns-relayer' }, []],
+            ])('%s', async (_label, projects, expected) => {
+                const { parsed } = await run(build({ projects }));
+
+                expect(failed(parsed).map((f) => f.name)).toEqual(expected);
+            });
+
             test('no such containers → passes', async () => {
                 const { parsed } = await run(build());
 

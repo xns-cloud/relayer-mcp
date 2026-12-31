@@ -3,19 +3,23 @@
 const net = require('net');
 const os = require('os');
 const { createHttpClient } = require('../lib/httpClient');
-const { createDockerUtil, redactEndpoint, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, defaultInstallDir, adviceFor } = require('../lib/hostSystem');
+const { createDockerUtil, redactEndpoint, dockerErrorLine, readDockerInfo } = require('../lib/dockerUtil');
+const { hostSystem, pathsOf, defaultInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
 const { environmentProbe: defaultEnvironmentProbe } = require('../lib/environmentProbe');
 
 // The container the install script and install_relayer start.
 const RELAYER_CONTAINER = 'xns-relayer';
 
 // The Compose project the install script and install_relayer start the stack
-// under, and the two monitoring containers the release compose names outright
-// (container_name). A container with one of these names that belongs to some
-// other project makes `docker compose up` fail with a name conflict.
+// under in their default folder (Compose takes the folder's name), and the two
+// monitoring containers the release compose names outright (container_name). A
+// container with one of these names that belongs to some other project makes
+// `docker compose up` fail with a name conflict.
 const RELAYER_PROJECT = 'xns-relayer';
 const FIXED_CONTAINER_NAMES = ['prometheus', 'alertmanager'];
+
+// Why a check is left out that needs to know the Relayer's own containers.
+const NOT_ASKED = 'Docker could not be asked (see docker)';
 
 // 10 GB in decimal bytes: fails at 10*10^9 - 1, passes at 10*10^9.
 const MIN_FREE_BYTES = 10 * 10 ** 9;
@@ -39,12 +43,13 @@ const makeRootSharedCommand = (pid) => `sudo nsenter -t ${pid} -m mount --make-r
  * R7: net.createServer bind-probe (platform-agnostic), not lsof/netstat.
  *
  * @param {number} port
- * @returns {Promise<boolean>} true if available (not in use)
+ * @returns {Promise<boolean>} true if available, false if in use. Rejects when the
+ *   system refuses the bind for another reason, which says nothing about its use.
  */
 function checkPort(port) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         const srv = net.createServer();
-        srv.once('error', () => resolve(false));
+        srv.once('error', (err) => (err.code === 'EADDRINUSE' ? resolve(false) : reject(err)));
         srv.once('listening', () => {
             srv.close(() => resolve(true));
         });
@@ -222,9 +227,10 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         if (dockerState === 'denied') {
             return { name: 'existing_install', passed: true, skipped: true, detail: `Existing-install check skipped — ${advice.accessRefused.note}.` };
         }
-        // A Docker that held `docker info` open would hold this call open too.
-        if (dockerState === 'not_answering') {
-            return { name: 'existing_install', passed: true, detail: 'Existing-install check skipped (Docker not reachable)' };
+        // findContainer finds nothing in a Docker that can't be asked, and one that
+        // held `docker info` open would hold this call open too.
+        if (dockerState !== 'ok') {
+            return { name: 'existing_install', passed: true, skipped: true, detail: `Existing-install check skipped — ${NOT_ASKED}.` };
         }
         let existing;
         try {
@@ -276,10 +282,12 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         if (dockerState !== 'ok' || dockerHost.remote) {
             return { name, passed: true, skipped: true, detail: 'Container-name check skipped — Docker is not readable on this machine.' };
         }
+        // A Relayer installed in a folder of another name has that name as its project.
+        const ownProject = await docker.containerProject(RELAYER_CONTAINER) || RELAYER_PROJECT;
         const foreign = [];
         for (const containerName of FIXED_CONTAINER_NAMES) {
             const project = await docker.containerProject(containerName);
-            if (project !== null && project !== RELAYER_PROJECT) foreign.push(containerName);
+            if (project !== null && project !== ownProject) foreign.push(containerName);
         }
         if (foreign.length === 0) {
             return { name, passed: true, detail: 'No other container is named prometheus or alertmanager' };
@@ -304,13 +312,13 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
     }
 
     /** The Docker root leg: only for a local daemon whose `docker info` answered. */
-    async function dockerRootLeg(dockerState, dockerHost) {
+    async function dockerRootLeg(dockerState, dockerHost, operatingSystem) {
         const which = 'Docker root';
         if (dockerHost.remote) {
             return { which, passed: true, skipped: true, detail: `Docker root check skipped — the Docker daemon runs on ${dockerHost.host}, so its disk must be checked there` };
         }
-        if (advice.disk.dockerRoot) {
-            return { which, passed: true, skipped: true, detail: advice.disk.dockerRoot };
+        if (runsDockerDesktop(system.platform, operatingSystem)) {
+            return { which, passed: true, skipped: true, detail: 'Docker root check skipped — that folder is inside Docker Desktop\'s virtual machine' };
         }
         if (dockerState !== 'ok') {
             return { which, passed: true, skipped: true, detail: 'Docker root check skipped — docker info is not readable' };
@@ -328,14 +336,18 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         return diskLeg(which, rootDir);
     }
 
-    async function checkDisk(dockerState, dockerHost) {
+    async function checkDisk(dockerState, dockerHost, operatingSystem) {
         const filesystems = [
-            await dockerRootLeg(dockerState, dockerHost),
+            await dockerRootLeg(dockerState, dockerHost, operatingSystem),
             await diskLeg('install dir', defaultInstallDir(system)),
         ];
-        const short = filesystems.filter((f) => !f.passed);
+        const measured = filesystems.filter((f) => !f.skipped);
+        if (measured.length === 0) {
+            return { name: 'disk', passed: true, skipped: true, detail: 'Disk check skipped — free space could not be read', filesystems };
+        }
+        const short = measured.filter((f) => !f.passed);
         if (short.length === 0) {
-            return { name: 'disk', passed: true, detail: advice.disk.passed, filesystems };
+            return { name: 'disk', passed: true, detail: advice.disk.passed(measured), filesystems };
         }
         const where = short.map((f) => `${formatGb(f.free_bytes)} free on the ${f.which} (${f.path})`).join(' and ');
         return {
@@ -369,8 +381,9 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
             // ssh:// context (e.g. Claude Code on a jump host), the daemon is
             // on another machine and the local checks below must adapt.
             // dockerState is readDockerInfo's: 'ok', 'missing', 'stopped', 'denied',
-            // 'not_answering' or 'windows_containers'.
-            let { state: dockerState } = await readDockerInfo(docker);
+            // 'not_answering', 'failed' or 'windows_containers'.
+            const { state, operatingSystem, error: dockerError } = await readDockerInfo(docker);
+            let dockerState = state;
             const remote = dockerState === 'missing' ? null : await remoteHostOf();
             const dockerHost = remote || { remote: false, host: 'localhost', endpoint: null };
             const answered = dockerState === 'ok' || dockerState === 'windows_containers';
@@ -410,6 +423,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                     missing: advice.dockerMissing,
                     stopped: advice.dockerStopped,
                     not_answering: advice.dockerNotAnswering,
+                    failed: dockerError && advice.dockerFailed(dockerErrorLine(dockerError)),
                     windows_containers: advice.windowsContainers,
                 }[dockerState];
                 allPassed = false;
@@ -514,6 +528,11 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                     });
                     continue;
                 }
+                // A Docker that runs but can't be asked may hold the port for our own Relayer.
+                if (['not_answering', 'failed', 'windows_containers'].includes(dockerState)) {
+                    checks.push({ name, passed: true, skipped: true, detail: `Port ${port} check skipped — ${NOT_ASKED}.` });
+                    continue;
+                }
                 try {
                     const available = await _checkPort(port);
                     if (available) {
@@ -524,9 +543,9 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                         allPassed = false;
                         checks.push({ name, passed: false, detail: `Port ${port} is already in use`, remediation: inUseRemediation });
                     }
-                } catch {
+                } catch (err) {
                     allPassed = false;
-                    checks.push({ name, passed: false, detail: `Could not check port ${port}`, remediation: advice.port.cannotCheck });
+                    checks.push({ name, passed: false, detail: `Could not check port ${port} (${err.code})`, remediation: advice.port.cannotCheck });
                 }
             }
 
@@ -569,7 +588,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
 
             // 4. Disk space: at least 10 GB free on BOTH the Docker root (images
             // land there; often its own volume) and the install dir's filesystem.
-            const diskCheck = await checkDisk(dockerState, dockerHost);
+            const diskCheck = await checkDisk(dockerState, dockerHost, operatingSystem);
             if (!diskCheck.passed) allPassed = false;
             checks.push(diskCheck);
 
