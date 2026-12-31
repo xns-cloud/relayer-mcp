@@ -2,13 +2,10 @@
 
 const net = require('net');
 const os = require('os');
-const path = require('path');
 const { createHttpClient } = require('../lib/httpClient');
-const { createDockerUtil, redactEndpoint, classifyDockerFailure } = require('../lib/dockerUtil');
+const { createDockerUtil, redactEndpoint, readDockerInfo } = require('../lib/dockerUtil');
+const { hostSystem, pathsOf, defaultInstallDir, adviceFor } = require('../lib/hostSystem');
 const { environmentProbe: defaultEnvironmentProbe } = require('../lib/environmentProbe');
-
-// The one-command install (installs Docker, the compose plugin and the Relayer).
-const INSTALL_COMMAND = 'curl -fsSL https://releases.xns.tech/relayer/install.sh | sh';
 
 // The container the install script and install_relayer start.
 const RELAYER_CONTAINER = 'xns-relayer';
@@ -20,9 +17,6 @@ const RELAYER_CONTAINER = 'xns-relayer';
 const RELAYER_PROJECT = 'xns-relayer';
 const FIXED_CONTAINER_NAMES = ['prometheus', 'alertmanager'];
 
-// install_relayer's default install_path; the install script uses the same dir.
-const DEFAULT_INSTALL_DIR = '/opt/xns-relayer';
-
 // 10 GB in decimal bytes: fails at 10*10^9 - 1, passes at 10*10^9.
 const MIN_FREE_BYTES = 10 * 10 ** 9;
 const BYTES_PER_GB = 10 ** 9;
@@ -33,8 +27,6 @@ const BYTES_PER_GB = 10 ** 9;
 // `mount --make-rshared /` in the user's shell is not enough.
 // The PID is the daemon the check read, so the fix targets the same process.
 const makeRootSharedCommand = (pid) => `sudo nsenter -t ${pid} -m mount --make-rshared /`;
-
-const GROUP_NOTE = 'the Docker socket refuses this user until the docker group applies (see docker_group)';
 
 /**
  * Tool 1: check_prerequisites
@@ -75,14 +67,14 @@ function formatGb(bytes) {
  *
  * @returns {Promise<{path: string, freeBytes: number}>}
  */
-async function freeBytesAt(statfs, target) {
-    let current = path.resolve(target);
+async function freeBytesAt(statfs, paths, target) {
+    let current = paths.resolve(target);
     for (;;) {
         try {
             const stats = await statfs(current);
             return { path: current, freeBytes: Number(stats.bavail) * Number(stats.bsize) };
         } catch (err) {
-            const parent = path.dirname(current);
+            const parent = paths.dirname(current);
             if (err?.code !== 'ENOENT' || parent === current) throw err;
             current = parent;
         }
@@ -140,8 +132,10 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
     const _readFile = options.fs?.readFile || require('fs').promises.readFile;
     const _userInfo = options.userInfo || os.userInfo;
     // Reads of /proc go through these so tests use fixtures, not the real /proc.
-    const _platform = options.platform || process.platform;
     const _env = options.env || process.env;
+    const system = hostSystem(options);
+    const paths = pathsOf(system.platform);
+    const advice = adviceFor(system.platform);
     const _readdir = options.procFs?.readdir || require('fs').promises.readdir;
     const _procRead = options.procFs?.readFile || require('fs').promises.readFile;
 
@@ -180,7 +174,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
     async function checkRootMountPropagation(dockerHost) {
         const name = 'root_mount_propagation';
         const skipped = (why) => ({ name, passed: true, skipped: true, detail: `Root mount check skipped — ${why}.` });
-        if (_platform !== 'linux') return skipped('only Linux hosts are checked');
+        if (system.platform !== 'linux') return skipped('only Linux hosts are checked');
         if (dockerHost.remote) return skipped(`the Docker daemon runs on ${dockerHost.host}`);
         let pids;
         try {
@@ -226,7 +220,11 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
      */
     async function checkExistingInstall(dockerState) {
         if (dockerState === 'denied') {
-            return { name: 'existing_install', passed: true, skipped: true, detail: `Existing-install check skipped — ${GROUP_NOTE}.` };
+            return { name: 'existing_install', passed: true, skipped: true, detail: `Existing-install check skipped — ${advice.accessRefused.note}.` };
+        }
+        // A Docker that held `docker info` open would hold this call open too.
+        if (dockerState === 'not_answering') {
+            return { name: 'existing_install', passed: true, detail: 'Existing-install check skipped (Docker not reachable)' };
         }
         let existing;
         try {
@@ -252,13 +250,14 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
             passed: true,
             warning: true,
             detail,
-            remediation: 'install_relayer performs fresh installs only. To replace the existing deployment: docker stop xns-relayer && docker rm xns-relayer (data directory is preserved), then install. To keep it, skip install_relayer and continue onboarding against the existing deployment.',
+            remediation: 'install_relayer performs fresh installs only. To replace the existing deployment: docker rm -f xns-relayer (data directory is preserved), then install. To keep it, skip install_relayer and continue onboarding against the existing deployment.',
         };
     }
 
     /**
-     * The remote Docker host a failed `docker info` was aimed at, or null when
-     * the daemon is local or the host cannot be resolved.
+     * The remote Docker host this user's Docker is aimed at, or null when the
+     * daemon is local or the host cannot be named (then the port checks run here
+     * instead of being skipped for a host nobody can name).
      */
     async function remoteHostOf() {
         try {
@@ -296,7 +295,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
     /** One filesystem leg of the disk check. */
     async function diskLeg(which, target) {
         try {
-            const { path: fsPath, freeBytes } = await freeBytesAt(_statfs, target);
+            const { path: fsPath, freeBytes } = await freeBytesAt(_statfs, paths, target);
             return { which, path: fsPath, free_bytes: freeBytes, passed: freeBytes >= MIN_FREE_BYTES };
         } catch (err) {
             console.error(`[check_prerequisites] statfs ${target} failed: ${err.message}`);
@@ -310,6 +309,9 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         if (dockerHost.remote) {
             return { which, passed: true, skipped: true, detail: `Docker root check skipped — the Docker daemon runs on ${dockerHost.host}, so its disk must be checked there` };
         }
+        if (advice.disk.dockerRoot) {
+            return { which, passed: true, skipped: true, detail: advice.disk.dockerRoot };
+        }
         if (dockerState !== 'ok') {
             return { which, passed: true, skipped: true, detail: 'Docker root check skipped — docker info is not readable' };
         }
@@ -320,7 +322,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         } catch (err) {
             console.error(`[check_prerequisites] docker info DockerRootDir failed: ${err.message}`);
         }
-        if (!path.isAbsolute(rootDir)) {
+        if (!paths.isAbsolute(rootDir)) {
             return { which, passed: true, skipped: true, detail: 'Docker root check skipped — docker info gave no Docker root directory' };
         }
         return diskLeg(which, rootDir);
@@ -329,18 +331,18 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
     async function checkDisk(dockerState, dockerHost) {
         const filesystems = [
             await dockerRootLeg(dockerState, dockerHost),
-            await diskLeg('install dir', DEFAULT_INSTALL_DIR),
+            await diskLeg('install dir', defaultInstallDir(system)),
         ];
         const short = filesystems.filter((f) => !f.passed);
         if (short.length === 0) {
-            return { name: 'disk', passed: true, detail: 'At least 10 GB is free on the Docker root and the install dir', filesystems };
+            return { name: 'disk', passed: true, detail: advice.disk.passed, filesystems };
         }
         const where = short.map((f) => `${formatGb(f.free_bytes)} free on the ${f.which} (${f.path})`).join(' and ');
         return {
             name: 'disk',
             passed: false,
             detail: `Not enough disk space: ${where}; the Relayer needs at least 10 GB free on each`,
-            remediation: `Free up space until at least 10 GB is free on ${short.map((f) => `${f.path} (${f.which})`).join(' and ')}, then re-run check_prerequisites. Check with: df -h ${short.map((f) => f.path).join(' ')}`,
+            remediation: advice.disk.remediation(short),
             filesystems,
         };
     }
@@ -366,85 +368,59 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
             // 1. Docker available — and WHERE it runs. With DOCKER_HOST or an
             // ssh:// context (e.g. Claude Code on a jump host), the daemon is
             // on another machine and the local checks below must adapt.
-            const DEFAULT_DOCKER_HOST = { remote: false, host: 'localhost', endpoint: null };
-            let dockerHost = DEFAULT_DOCKER_HOST;
-            // 'ok' | 'missing' (no docker CLI) | 'stopped' (daemon unreachable) |
-            // 'denied' (socket refuses this user: the daemon runs).
-            let dockerState = 'ok';
-            try {
-                await docker.docker(['info', '--format', '{{.ServerVersion}}']);
-                const raw = await docker.getDockerHost();
-                // remote without a usable host is incomplete metadata — treat
-                // as local so the port checks run instead of silently skipping
-                // against a host we cannot name.
-                const remoteHost = typeof raw?.host === 'string' ? raw.host.trim() : '';
-                const isRemote = Boolean(raw?.remote) && remoteHost !== '' && remoteHost !== 'localhost';
-                dockerHost = {
-                    remote: isRemote,
-                    host: isRemote ? remoteHost : 'localhost',
-                    endpoint: redactEndpoint(raw?.endpoint),  // echoed in the docker check detail
-                };
+            // dockerState is readDockerInfo's: 'ok', 'missing', 'stopped', 'denied',
+            // 'not_answering' or 'windows_containers'.
+            let { state: dockerState } = await readDockerInfo(docker);
+            const remote = dockerState === 'missing' ? null : await remoteHostOf();
+            const dockerHost = remote || { remote: false, host: 'localhost', endpoint: null };
+            const answered = dockerState === 'ok' || dockerState === 'windows_containers';
+            if (remote && answered) {
+                dockerState = 'ok';
                 checks.push({
                     name: 'docker',
                     passed: true,
-                    detail: dockerHost.remote
-                        ? `Docker is running on a remote host (${dockerHost.host}, via ${dockerHost.endpoint})`
-                        : 'Docker is running',
+                    detail: `Docker is running on a remote host (${remote.host}, via ${remote.endpoint})`,
                 });
-            } catch (err) {
-                // Missing is decided by the spawn code, never by message text:
-                // a daemon error can say "no such file or directory" too.
-                const remote = err?.code === 'ENOENT' ? null : await remoteHostOf();
-                if (err?.code === 'ENOENT') {
-                    dockerState = 'missing';
-                    allPassed = false;
-                    checks.push({
-                        name: 'docker',
-                        passed: false,
-                        detail: 'Docker is not installed on this machine',
-                        remediation: `Run the one-command install, which installs Docker, the compose plugin and the Relayer: ${INSTALL_COMMAND} (Ubuntu 24.04 or Debian 12). To install on a different persistent machine, run this MCP on that machine (a Docker host with Node.js 24) rather than pointing at it remotely.`,
-                    });
-                } else if (remote) {
-                    // DECISION: a failing `docker info` against an ssh:// or tcp://
-                    // DOCKER_HOST is a problem with that host, not with this user's
-                    // docker group, and the daemon-stopped command would be run on
-                    // the wrong machine. Name the host; the remote checks that
-                    // follow (install_file_location, ports skipped) then apply.
-                    dockerState = 'stopped';
-                    dockerHost = remote;
-                    allPassed = false;
-                    checks.push({
-                        name: 'docker',
-                        passed: false,
-                        detail: `The Docker daemon on ${remote.host} (via ${remote.endpoint}) could not be reached`,
-                        remediation: `Check the connection and that Docker is running on ${remote.host}, and that your user there can use it (docker group on ${remote.host}, not on this machine). Or unset DOCKER_HOST / switch to the default Docker context to use this machine.`,
-                    });
-                } else if (classifyDockerFailure(err)?.key === 'permission_denied') {
-                    // The daemon answered and refused this user: Docker is fine,
-                    // the docker_group check below carries the one failure.
-                    dockerState = 'denied';
-                    checks.push({
-                        name: 'docker',
-                        passed: true,
-                        detail: 'Docker is installed and its daemon is running, but the Docker socket refuses this user',
-                    });
-                } else {
-                    dockerState = 'stopped';
-                    allPassed = false;
-                    checks.push({
-                        name: 'docker',
-                        passed: false,
-                        detail: 'Docker is installed, but the Docker daemon is not running',
-                        remediation: 'Start the Docker daemon: sudo systemctl start docker',
-                    });
-                }
+            } else if (remote) {
+                // DECISION: a failing `docker info` against an ssh:// or tcp://
+                // DOCKER_HOST is a problem with that host, not with this user's
+                // docker group, and the daemon-stopped command would be run on
+                // the wrong machine. Name the host; the remote checks that
+                // follow (install_file_location, ports skipped) then apply.
+                dockerState = 'stopped';
+                allPassed = false;
+                checks.push({
+                    name: 'docker',
+                    passed: false,
+                    detail: `The Docker daemon on ${remote.host} (via ${remote.endpoint}) could not be reached`,
+                    remediation: `Check the connection and that Docker is running on ${remote.host}, and that your user there can use it (docker group on ${remote.host}, not on this machine). Or unset DOCKER_HOST / switch to the default Docker context to use this machine.`,
+                });
+            } else if (dockerState === 'ok') {
+                checks.push({ name: 'docker', passed: true, detail: 'Docker is running' });
+            } else if (dockerState === 'denied') {
+                // The daemon answered and refused this user: Docker is fine,
+                // the docker_group check below carries the one failure.
+                checks.push({
+                    name: 'docker',
+                    passed: true,
+                    detail: 'Docker is installed and its daemon is running, but the Docker socket refuses this user',
+                });
+            } else {
+                const { detail, check: remediation } = {
+                    missing: advice.dockerMissing,
+                    stopped: advice.dockerStopped,
+                    not_answering: advice.dockerNotAnswering,
+                    windows_containers: advice.windowsContainers,
+                }[dockerState];
+                allPassed = false;
+                checks.push({ name: 'docker', passed: false, detail, remediation });
             }
 
             // 1a. Compose plugin. `docker compose version` needs no daemon, so it
             // runs when the daemon is down or the socket refuses; only a missing
             // docker CLI skips it (Docker-missing is then the one failure).
             if (dockerState === 'missing') {
-                checks.push({ name: 'docker_compose', passed: true, skipped: true, detail: 'Compose plugin check skipped — Docker is not installed (the one-command install adds both)' });
+                checks.push({ name: 'docker_compose', passed: true, skipped: true, detail: advice.composeMissing.skipped });
             } else {
                 try {
                     await docker.docker(['compose', 'version']);
@@ -455,7 +431,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                         name: 'docker_compose',
                         passed: false,
                         detail: 'The Docker compose plugin is missing',
-                        remediation: "Install it from Docker's apt repository: sudo apt-get install docker-compose-plugin",
+                        remediation: advice.composeMissing.remediation,
                     });
                 }
             }
@@ -476,22 +452,9 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                 } catch (err) {
                     console.error(`[check_prerequisites] userInfo failed: ${err.message}`);
                 }
-                if (await isInDockerGroup(_readFile, username)) {
-                    checks.push({
-                        name: 'docker_group',
-                        passed: false,
-                        detail: `${username} is in the docker group, but this session started before the group was added, so the Docker socket still refuses it`,
-                        remediation: 'Your session predates the group change: log out and back in (or reboot), then re-run check_prerequisites. Nothing needs reinstalling.',
-                    });
-                } else {
-                    checks.push({
-                        name: 'docker_group',
-                        passed: false,
-                        detail: `${username} is not in the docker group, so the Docker socket refuses it`,
-                        remediation: `Add yourself to the docker group: sudo usermod -aG docker ${username} — then log out and back in and re-run check_prerequisites.`,
-                    });
-                }
-            } else if (dockerState === 'ok') {
+                const listed = advice.accessRefused.readsGroupFile && await isInDockerGroup(_readFile, username);
+                checks.push({ name: 'docker_group', passed: false, ...advice.accessRefused.check(username, listed) });
+            } else if (dockerState === 'ok' || dockerState === 'windows_containers') {
                 checks.push({ name: 'docker_group', passed: true, detail: 'This user can reach the Docker daemon' });
             } else {
                 checks.push({ name: 'docker_group', passed: true, skipped: true, detail: 'Docker group check skipped — the Docker daemon is not reachable' });
@@ -539,7 +502,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                 if (dockerState === 'denied') {
                     // Who holds the port cannot be read through a refused socket,
                     // and right after the install script it is our own Relayer.
-                    checks.push({ name, passed: true, skipped: true, detail: `Port ${port} check skipped — ${GROUP_NOTE}.` });
+                    checks.push({ name, passed: true, skipped: true, detail: `Port ${port} check skipped — ${advice.accessRefused.note}.` });
                     continue;
                 }
                 if (dockerHost.remote) {
@@ -547,7 +510,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                         name,
                         passed: true,
                         skipped: true,
-                        detail: `Port ${port} check skipped — the Docker daemon runs on ${dockerHost.host}, so port availability must be checked there (e.g. ss -tlnp | grep ${port} on that host).`,
+                        detail: `Port ${port} check skipped — the Docker daemon runs on ${dockerHost.host}, so port availability must be checked there${advice.port.onRemoteHost(port)}.`,
                     });
                     continue;
                 }
@@ -563,7 +526,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                     }
                 } catch {
                     allPassed = false;
-                    checks.push({ name, passed: false, detail: `Could not check port ${port}`, remediation: 'Ensure you have permission to bind ports. On Linux, non-root users may need to use ports above 1024.' });
+                    checks.push({ name, passed: false, detail: `Could not check port ${port}`, remediation: advice.port.cannotCheck });
                 }
             }
 

@@ -24,7 +24,7 @@ describe('check_prerequisites', () => {
     function registerWithOptions(opts) {
         const { readRegistration } = require('./helpers/mockRegistration');
         const register = require('../tools/checkPrerequisites');
-        register(server, { statfs: AMPLE_STATFS, platform: 'linux', procFs: NO_DOCKERD_PROC, ...opts });
+        register(server, { statfs: AMPLE_STATFS, platform: 'linux', canWrite: () => true, procFs: NO_DOCKERD_PROC, ...opts });
         const reg = readRegistration(server);
         registeredTools[reg.name] = reg.handler;
         return reg.handler;
@@ -582,7 +582,7 @@ describe('check_prerequisites', () => {
             const { readRegistration } = require('./helpers/mockRegistration');
             const register = require('../tools/checkPrerequisites');
             const fresh = { registerTool: jest.fn() };
-            register(fresh, { statfs: AMPLE_STATFS, platform: 'linux', procFs: NO_DOCKERD_PROC, ...opts });
+            register(fresh, { statfs: AMPLE_STATFS, platform: 'linux', canWrite: () => true, procFs: NO_DOCKERD_PROC, ...opts });
             return readRegistration(fresh).handler;
         }
 

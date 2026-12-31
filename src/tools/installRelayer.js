@@ -4,7 +4,8 @@ const { z } = require('zod');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { createDockerUtil, redactEndpoint, classifyDockerFailure } = require('../lib/dockerUtil');
+const { createDockerUtil, redactEndpoint, classifyDockerFailure, readDockerInfo } = require('../lib/dockerUtil');
+const { hostSystem, pathsOf, resolveInstallDir, adviceFor } = require('../lib/hostSystem');
 const { validateHostAllowlist } = require('../lib/hostAllowlist');
 
 const BIND_ADDRESS_HELP = 'bind_address must be empty (all interfaces), an IPv4 address (e.g. "127.0.0.1"), or a bracketed IPv6 address (e.g. "[::1]") — the Compose ports host component is an IP address, not a hostname';
@@ -165,12 +166,12 @@ function checkComposeUrl(url) {
     return { allowed: validateHostAllowlist(url).allowed, host: hostname };
 }
 
-function composeFileRefusedMessage() {
-    return 'compose_url file:// path must be a .yml or .yaml file, so nothing was written and nothing was downloaded. Pass the path of your docker-compose.yml, for example file:///home/you/docker-compose.yml.';
+function composeFileRefusedMessage(advice) {
+    return `compose_url file:// path must be a .yml or .yaml file, so nothing was written and nothing was downloaded. Pass the path of your docker-compose.yml, for example ${advice.composeFileUrl}.`;
 }
 
-function composeHostRefusedMessage(host) {
-    return `compose_url host ${host} is not allowed, so nothing was written and nothing was downloaded. A custom compose runs as root through Docker, so it may only come from https://${RELEASES_HOST}, a file:// URL, or a loopback, private-network or .local host. To use your own compose file, download it to this machine and pass a file:// URL (for example file:///home/you/docker-compose.yml), or serve it from your private network.`;
+function composeHostRefusedMessage(host, advice) {
+    return `compose_url host ${host} is not allowed, so nothing was written and nothing was downloaded. A custom compose runs as root through Docker, so it may only come from https://${RELEASES_HOST}, a file:// URL, or a loopback, private-network or .local host. To use your own compose file, download it to this machine and pass a file:// URL (for example ${advice.composeFileUrl}), or serve it from your private network.`;
 }
 
 // Where a release .env that stops short is reported.
@@ -241,17 +242,19 @@ function tempFolderMessage(tmpDir) {
     return `The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
 }
 
-const DOCKER_GROUP_SENTENCE = 'The Docker socket refused this user, so nothing was written and nothing was started. Add the user to the docker group (sudo usermod -aG docker $USER), then log out and back in (or reboot) and run install_relayer again.';
+function folderRefusedMessage(dir) {
+    return `The folder ${dir} can't be written to, so nothing was installed. Run install_relayer again with install_path set to a folder you can write to.`;
+}
 
 // Fixed sentences per classified Docker failure (dockerUtil FAILURE_PATTERNS).
 // They never quote Docker's text: that goes to the server log only.
 // port_in_use is not here: its sentence depends on the port (portSentence).
-const FAILURE_SENTENCES = {
-    permission_denied: DOCKER_GROUP_SENTENCE,
-    daemon_stopped: 'Docker is not running on this machine. Start it with sudo systemctl start docker, then run install_relayer again.',
-    out_of_disk: 'Docker ran out of disk space while pulling the Relayer images. Free disk space on the filesystem holding the Docker root (docker info --format {{.DockerRootDir}} shows where it is), then run install_relayer again.',
+const failureSentences = (advice) => ({
+    permission_denied: advice.accessRefused.install,
+    daemon_stopped: advice.dockerStopped.install,
+    out_of_disk: advice.disk.whilePulling,
     pull_refused: 'The Relayer images could not be pulled from releases.xns.tech. Check that this machine reaches https://releases.xns.tech and that no stale registry login is stored (docker logout releases.xns.tech), then run install_relayer again.',
-};
+});
 
 // The release compose also publishes the S3 HTTPS port. No install_relayer
 // parameter moves it.
@@ -274,11 +277,11 @@ function portSentence({ port }, { ui_port, s3_port }) {
 // The client-facing reason for a caught failure: this file's own message when
 // marked userSafe, a fixed cause sentence when Docker's stderr names one, else
 // the generic line.
-function failureReason(err, ports) {
+function failureReason(err, ports, advice) {
     if (err.userSafe) return err.message;
     const cause = classifyDockerFailure(err);
     if (cause?.key === 'port_in_use') return portSentence(cause, ports);
-    if (cause) return FAILURE_SENTENCES[cause.key];
+    if (cause) return failureSentences(advice)[cause.key];
     return 'See server log for detail.';
 }
 
@@ -333,27 +336,15 @@ function hostAdviceReason({ certain, probed, probe, socketAbsent }) {
 }
 
 /**
- * One `docker info` call, classified once. Returns { denied, unreachable, noCli }:
- * denied when the socket refuses this user's permissions; unreachable when there
- * is no daemon to talk to (docker command absent, or the daemon refuses the
- * connection). Any other outcome (success, a mock without docker()) is neither,
- * and the install carries on; the later step reports its own cause.
+ * One `docker info` call, read once (see readDockerInfo for its states). Adds the
+ * two facts the container advice needs: unreachable, when there is no daemon to talk
+ * to, and noCli, when there is no docker command either.
  */
 async function probeDocker(docker) {
-    const reachable = { denied: false, unreachable: false, noCli: false };
-    if (!docker || typeof docker.docker !== 'function') return reachable;
-    try {
-        await docker.docker(['info', '--format', '{{.ServerVersion}}']);
-        return reachable;
-    } catch (err) {
-        console.error(`[install_relayer] docker info preflight: ${err.message}`);
-        const cause = classifyDockerFailure(err)?.key;
-        return {
-            denied: cause === 'permission_denied',
-            unreachable: err.code === 'ENOENT' || cause === 'daemon_stopped',
-            noCli: err.code === 'ENOENT',
-        };
-    }
+    if (typeof docker.docker !== 'function') return { state: 'ok', operatingSystem: '', unreachable: false, noCli: false };
+    const { state, operatingSystem, error } = await readDockerInfo(docker);
+    if (error) console.error(`[install_relayer] docker info preflight: ${error.message}`);
+    return { state, operatingSystem, unreachable: state === 'missing' || state === 'stopped', noCli: state === 'missing' };
 }
 
 // Append the three port lines to a fetched .env, keeping every fetched line.
@@ -390,6 +381,9 @@ module.exports = function registerInstallRelayer(server, options = {}) {
     const containerProbed = inContainer || options.containerProbed === true;
     const socketExists = options.socketExists || require('fs').existsSync;
     const fsp = options.fs || require('fs').promises;
+    const system = hostSystem(options);
+    const systemPath = pathsOf(system.platform);
+    const advice = adviceFor(system.platform);
     const channelComposeUrl = options.channelComposeUrl || CHANNEL_COMPOSE_URL;
     // The .env lives beside the compose it configures.
     const channelEnvUrl = new URL(CHANNEL_ENV_FILE, channelComposeUrl).href;
@@ -400,7 +394,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
             title: 'Install the Relayer',
             description: 'Install and start the XNS Relayer. By default fetches the canonical release channel bundle — relayer + the Prometheus/Grafana monitoring stack — and its .env from releases.xns.tech (anonymous pull), appends the ports to that .env, then runs docker compose up -d — the user does NOT need to author any file. If the release files cannot be downloaded or used, it stops, says why and what to do, and installs nothing. A failure names its cause (port in use, image pull refused, Docker stopped, out of disk, Docker socket permission) and the command that fixes it. Pass compose_url only to override with a custom compose; it must be https on releases.xns.tech, a file:// URL, or a loopback, private-network or .local host (any other host is refused before anything is downloaded).\n\nIMPORTANT — two machines: this tool writes docker-compose.yml and .env on the machine running the MCP, then starts the containers on whichever machine the Docker daemon is on. When DOCKER_HOST or an ssh:// Docker context points at a daemon on another machine, the tool refuses: it writes nothing and starts nothing, and returns an error naming the Docker host. Run the MCP on the Docker host (Node.js 24 there) and install from there.\n\nExposure decisions on this surface:\n\n1. BINDING — bind_address controls which host network interface Docker publishes ports on. Default: empty (all interfaces — the dashboard answers from any machine on the LAN with zero configuration). Set to "127.0.0.1" for loopback-only, or a specific interface IP. The value is passed to docker compose via env as BIND_ADDRESS; it takes effect only if the compose file used for the install references BIND_ADDRESS in its port declarations. When bind_address is set and the release compose does not use BIND_ADDRESS on every published port, the tool stops before installing anything and says so. A compose_url override is fetched remotely and may not honor it. The prerequisite check (check_prerequisites) probes port availability by binding 0.0.0.0 regardless of this setting.\n\n2. UI TLS — ui_tls_enabled describes whether the admin UI listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host.\n\n3. S3 TLS — s3_tls_enabled describes whether the S3 gateway listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host; S3 clients must be configured to use the HTTPS endpoint.',
             inputSchema: {
-                install_path: z.string().optional().default('/opt/xns-relayer').describe('Directory to install the compose file into'),
+                install_path: z.string().optional().describe('Folder to install the compose file into. Leave it out for the default: xns-relayer in the home folder on a Mac and on Windows; on Linux /opt/xns-relayer where this user can write there, else xns-relayer in the home folder. A leading ~ is the home folder.'),
                 ui_port: z.number().int().min(1).max(65535).optional().default(8888).describe('Host port for the Relayer admin/customer UI (container 8888). Docker publishes this port on the interface chosen by bind_address.'),
                 s3_port: z.number().int().min(1).max(65535).optional().default(9000).describe('Host port for the S3 API (container 9000). Docker publishes this port on the interface chosen by bind_address.'),
                 compose_url: z.string().url().optional().describe('OPTIONAL override: URL to a custom docker-compose.yml. Allowed: https on releases.xns.tech, a file:// URL (a .yml or .yaml compose file on this machine), or a loopback, private-network or .local host; any other host is refused. Omit for the normal released install. When provided, bind_address is passed to docker compose via env but the downloaded compose must use the BIND_ADDRESS variable in its port declarations for it to take effect.'),
@@ -424,10 +418,11 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // as root, so its host is checked first.
                 const composeCheck = compose_url ? checkComposeUrl(compose_url) : null;
                 if (composeCheck && !composeCheck.allowed) {
-                    return errorResponse(`Relayer installation failed: ${composeCheck.reason === 'file-extension' ? composeFileRefusedMessage() : composeHostRefusedMessage(composeCheck.host)}`);
+                    return errorResponse(`Relayer installation failed: ${composeCheck.reason === 'file-extension' ? composeFileRefusedMessage(advice) : composeHostRefusedMessage(composeCheck.host, advice)}`);
                 }
-                const composePath = path.join(install_path, 'docker-compose.yml');
-                const envPath = path.join(install_path, '.env');
+                const installDir = resolveInstallDir(install_path, system);
+                const composePath = systemPath.join(installDir, 'docker-compose.yml');
+                const envPath = systemPath.join(installDir, '.env');
 
                 // Gate first: before any lookup, mkdir, download or write. The
                 // files would land on this machine, not on the Docker host.
@@ -452,8 +447,8 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // lookup below read "no container" and the install fail later at
                 // compose up. Name the cause now, before anything is written.
                 const dockerProbe = await probeDocker(docker);
-                if (dockerProbe.denied) {
-                    return errorResponse(`Relayer installation failed: ${DOCKER_GROUP_SENTENCE}`);
+                if (dockerProbe.state === 'denied') {
+                    return errorResponse(`Relayer installation failed: ${advice.accessRefused.install}`);
                 }
 
                 // Inside a container with no reachable daemon: say what to do instead.
@@ -465,6 +460,18 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 });
                 if (hostAdvice) {
                     return errorResponse(`Relayer installation failed: ${inContainerSentence(hostAdvice)}`);
+                }
+
+                // Nothing below works without a Docker that answers and runs Linux
+                // containers, so say what to do before anything is downloaded.
+                const dockerAdvice = {
+                    missing: advice.dockerMissing,
+                    stopped: advice.dockerStopped,
+                    not_answering: advice.dockerNotAnswering,
+                    windows_containers: advice.windowsContainers,
+                }[dockerProbe.state];
+                if (dockerAdvice) {
+                    return errorResponse(`Relayer installation failed: ${dockerAdvice.install}`);
                 }
 
                 // Preflight: install_relayer is for FRESH installs only — it does
@@ -480,19 +487,23 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                                 success: false,
                                 error: `An existing '${CONTAINER_NAME}' container was found (status: ${existing.status}; image: ${existing.image}). install_relayer performs fresh installs only — it does not upgrade an existing deployment in place.`,
                                 existing_container: existing,
-                                remediation: `To replace it with this install: 1) stop and remove the existing container — docker stop ${CONTAINER_NAME} && docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 2) run install_relayer again. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
+                                remediation: `To replace it with this install: 1) stop and remove the existing container — docker rm -f ${CONTAINER_NAME} (this does NOT delete its data directory); 2) run install_relayer again. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
                             }, null, 2),
                         }],
                         isError: true,
                     };
                 }
 
-                const mkdirInstallPath = () => new Promise((resolve, reject) => {
-                    execFileFn('mkdir', ['-p', install_path], {}, (err) => {
-                        if (err) return reject(safeError(`Failed to create directory ${install_path} — check that the path is writable on this machine and no file sits at or along it`, err));
-                        resolve();
-                    });
-                });
+                // A folder that is there and belongs to someone else passes mkdir and
+                // refuses the write, so both end in the same sentence.
+                const inInstallDir = async (step) => {
+                    try {
+                        await step();
+                    } catch (err) {
+                        throw safeError(folderRefusedMessage(installDir), err);
+                    }
+                };
+                const makeInstallDir = () => inInstallDir(() => fsp.mkdir(installDir, { recursive: true }));
 
                 // curl -fsSL -o <outPath> <url> (execFile, no shell) for the release
                 // channel. Rejects with curl's own error; each caller chooses the message.
@@ -510,13 +521,13 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // MAX_OVERRIDE_BYTES. curl writes to stdout and Node stops it past the
                 // cap, because --max-filesize does not stop a transfer of unknown length
                 // before curl 8.4.0. Only then is the file written.
-                const curlOverrideTo = (url, outPath) => new Promise((resolve, reject) => {
+                const curlOverride = (url) => new Promise((resolve, reject) => {
                     const args = ['-q', '-fsS', '-g', '--proto', '=http,https,file', '--max-filesize', String(MAX_OVERRIDE_BYTES), url];
                     execFileFn('curl', args, { timeout: 60000, maxBuffer: MAX_OVERRIDE_BYTES, encoding: 'buffer' }, (err, stdout) => {
                         if (err) return reject(err);
-                        resolve(stdout);
+                        resolve(stdout ?? '');
                     });
-                }).then((body) => fsp.writeFile(outPath, body ?? ''));
+                });
 
                 // Download the release compose and .env into an owner-only
                 // temporary folder, read them and run the two checks. The folder
@@ -570,16 +581,17 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 if (compose_url) {
                     // Override path: make the folder, then download a custom
                     // compose and write it into it.
-                    await mkdirInstallPath();
+                    await makeInstallDir();
                     // DECISION: curl gets the serialized URL that was checked, not the
                     // raw string. Node and curl parse a backslash before "@" differently,
                     // so the raw string could name another host than the one allowed.
-                    await curlOverrideTo(new URL(compose_url).href, composePath).catch((err) => {
+                    const body = await curlOverride(new URL(compose_url).href).catch((err) => {
                         if (err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
                             throw safeError(`Failed to download compose file: it is larger than ${MAX_OVERRIDE_BYTES} bytes, so nothing was written`, err);
                         }
                         throw safeError('Failed to download compose file', err);
                     });
+                    await inInstallDir(() => fsp.writeFile(composePath, body));
                     source = 'compose_url';
                 } else {
                     // Default path: download the release compose and its .env
@@ -588,11 +600,11 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     // so a stop leaves it exactly as it was.
                     const portLines = `UI_PORT=${ui_port}\nS3_PORT=${s3_port}\nBIND_ADDRESS=${bindPrefix}\n`;
                     const { composeText, fetchedEnv } = await stageReleaseFiles(bind_address);
-                    await mkdirInstallPath();
-                    await fsp.writeFile(composePath, composeText);
+                    await makeInstallDir();
+                    await inInstallDir(() => fsp.writeFile(composePath, composeText));
                     // The .env holds webhook/SMTP secrets: owner-only. The mode on
                     // writeFile covers a new file; chmod covers one that existed.
-                    await fsp.writeFile(envPath, withPortLines(fetchedEnv, portLines), { mode: ENV_FILE_MODE });
+                    await inInstallDir(() => fsp.writeFile(envPath, withPortLines(fetchedEnv, portLines), { mode: ENV_FILE_MODE }));
                     await fsp.chmod(envPath, ENV_FILE_MODE);
                     source = 'channel';
                 }
@@ -606,8 +618,10 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // compose_url writes no .env, so there the caller's value stands.
                 const { COMPOSE_PROFILES: _inheritedProfiles, ...withoutProfiles } = process.env;
                 await docker.composeUp(composePath, {
-                    cwd: install_path,
+                    cwd: installDir,
                     env: { ...(compose_url ? process.env : withoutProfiles), UI_PORT: String(ui_port), S3_PORT: String(s3_port), BIND_ADDRESS: bindPrefix },
+                }).catch((err) => {
+                    throw err.killed ? safeError(advice.timeLimit, err) : err;
                 });
 
                 return {
@@ -617,7 +631,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                             success: true,
                             message: 'XNS Relayer containers are starting. Use check_relayer_health to monitor when all services are ready.',
                             compose_path: composePath,
-                            install_path,
+                            install_path: installDir,
                             source,
                             compose_host: composeCheck ? composeCheck.host : new URL(channelComposeUrl).host,
                             // D5/W5: state the binding at install time, out-of-band, so a
@@ -651,7 +665,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 };
             } catch (err) {
                 console.error(`[install_relayer] ${err.message}${err.cause ? `: ${err.cause.message}` : ''}`);
-                return errorResponse(`Relayer installation failed: ${failureReason(err, { ui_port, s3_port })}`);
+                return errorResponse(`Relayer installation failed: ${failureReason(err, { ui_port, s3_port }, advice)}`);
             }
         },
     );

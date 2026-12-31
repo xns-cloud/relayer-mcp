@@ -110,7 +110,9 @@ const DOCKER_INFO_TIMEOUT_MS = 30000;
  *
  * state is 'ok', 'missing' (no docker command), 'denied' (the daemon refused this
  * user), 'stopped' (no daemon to talk to), 'windows_containers', or 'not_answering'
- * for every other failure: starting, paused, or silent until the time limit.
+ * for every other failure: starting, paused, or silent until the time limit. When the
+ * daemon itself answers with an error, `docker info` exits 0 all the same: it prints
+ * the format with nothing in it, and the error on stderr.
  * Missing is decided by the spawn code, never by message text: a daemon error can
  * say "no such file or directory" too.
  *
@@ -119,8 +121,11 @@ const DOCKER_INFO_TIMEOUT_MS = 30000;
  */
 async function readDockerInfo(docker) {
     try {
-        const { stdout } = await docker.docker(DOCKER_INFO_ARGS, { timeout: DOCKER_INFO_TIMEOUT_MS });
-        const [, osType = '', operatingSystem = ''] = String(stdout).trim().split('\t');
+        const { stdout, stderr } = await docker.docker(DOCKER_INFO_ARGS, { timeout: DOCKER_INFO_TIMEOUT_MS });
+        const [version, osType, operatingSystem = ''] = String(stdout).replace(/[\r\n]+$/, '').split('\t');
+        if (version === '' && osType !== undefined) {
+            throw Object.assign(new Error(`docker info gave no server version: ${stderr}`), { stderr });
+        }
         return { state: osType === 'windows' ? 'windows_containers' : 'ok', operatingSystem, error: null };
     } catch (error) {
         const states = { permission_denied: 'denied', daemon_stopped: 'stopped' };

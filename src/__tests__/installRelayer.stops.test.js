@@ -64,6 +64,7 @@ function build({
             if (mkdtempFails) throw mkdtempFails;
             return `${prefix}TEST`;
         }),
+        mkdir: jest.fn(async () => {}),
         rm: jest.fn(async (dir) => {
             if (rmFails) throw rmFails;
             for (const p of Object.keys(files)) if (p.startsWith(`${dir}/`)) delete files[p];
@@ -225,7 +226,7 @@ describe('install_relayer stops', () => {
             const { result } = await stop(ctx, args);
 
             expect(result.isError).toBe(true);
-            expect(ctx.execFile.mock.calls.filter((c) => c[0] === 'mkdir')).toEqual([]);
+            expect(ctx.fs.mkdir).not.toHaveBeenCalled();
             expect(ctx.fs.writeFile).not.toHaveBeenCalled();
             expect(ctx.fs.chmod).not.toHaveBeenCalled();
             expect(ctx.composeUp).not.toHaveBeenCalled();

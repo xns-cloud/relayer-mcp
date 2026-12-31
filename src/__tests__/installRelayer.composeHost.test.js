@@ -10,7 +10,7 @@ describe('install_relayer compose_url host limit', () => {
         const execFile = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
         const composeUp = jest.fn().mockResolvedValue({ stdout: '', stderr: '' });
         const findContainer = jest.fn().mockResolvedValue(null);
-        const fs = { mkdtemp: jest.fn(), writeFile: jest.fn(), chmod: jest.fn(), readFile: jest.fn(), rm: jest.fn() };
+        const fs = { mkdtemp: jest.fn(), mkdir: jest.fn(async () => {}), writeFile: jest.fn(), chmod: jest.fn(), readFile: jest.fn(), rm: jest.fn() };
         register(server, { execFile, fs, dockerUtil: { composeUp, findContainer } });
         const { schema, handler } = readRegistration(server);
         return { run: async (args) => JSON.parse((await handler(z.object(schema).parse(args))).content[0].text), execFile, composeUp, findContainer, fs };
@@ -36,6 +36,7 @@ describe('install_relayer compose_url host limit', () => {
         expect(t.execFile).not.toHaveBeenCalled();
         expect(t.composeUp).not.toHaveBeenCalled();
         expect(t.findContainer).not.toHaveBeenCalled();
+        expect(t.fs.mkdir).not.toHaveBeenCalled();
         expect(t.fs.writeFile).not.toHaveBeenCalled();
     });
 

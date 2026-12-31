@@ -25,8 +25,6 @@ describe('install_relayer binding — T1 gaps (E-A2/D5, AC8)', () => {
 
     beforeEach(() => {
         server = { registerTool: jest.fn() };
-        // execFile (and therefore mkdir -p) is faked, so the install dir has to
-        // exist for the real .env write on the default path.
         installPath = fs.mkdtempSync(path.join(os.tmpdir(), 'xns-a2-'));
     });
 
@@ -51,6 +49,7 @@ describe('install_relayer binding — T1 gaps (E-A2/D5, AC8)', () => {
             writeFile: jest.fn(async (p, data) => { files[p] = data; }),
             chmod: jest.fn(async () => {}),
             mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+            mkdir: jest.fn(async () => {}),
             rm: jest.fn(async () => {}),
         };
     }
