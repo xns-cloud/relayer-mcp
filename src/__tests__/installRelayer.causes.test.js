@@ -77,6 +77,7 @@ function build({ infoStderr = null, composeStderr = null, installPath = '/opt/xn
     const fs = {
         readFile: jest.fn(async (p) => {
             if (p in store) return store[p];
+            if (!p.includes('xns-relayer-install-TEST')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
             if (p.endsWith('.env')) return 'COMPOSE_PROFILES=${RELAYER_AUDIT_MODE:-loki}\n';
             return 'services: {}\n';
         }),

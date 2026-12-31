@@ -4,7 +4,7 @@ const net = require('net');
 const os = require('os');
 const { createHttpClient } = require('../lib/httpClient');
 const { createDockerUtil, redactEndpoint, dockerErrorLine, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, defaultInstallDir, otherInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
+const { hostSystem, pathsOf, defaultInstallDir, replaceSteps, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
 const { environmentProbe: defaultEnvironmentProbe } = require('../lib/environmentProbe');
 
 // The container the install script and install_relayer start.
@@ -251,14 +251,13 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
                 remediation: 'This Relayer is already installed and running, and install_relayer performs fresh installs only, so skip install_relayer and continue onboarding with check_relayer_health against it.',
             };
         }
-        const folder = otherInstallDir(existing.folder, system);
-        const install = folder ? `run install_relayer with install_path ${folder}, the folder it is in now` : 'install';
+        const { first, into } = replaceSteps(existing.folder, defaultInstallDir(system), system);
         return {
             name: 'existing_install',
             passed: true,
             warning: true,
             detail,
-            remediation: `install_relayer performs fresh installs only. To replace the existing deployment: docker stop xns-relayer, then docker rm xns-relayer (data directory is preserved), then ${install}. To keep it, skip install_relayer and continue onboarding against the existing deployment.`,
+            remediation: `install_relayer performs fresh installs only. To replace the existing deployment: docker stop xns-relayer, then docker rm xns-relayer (data directory is preserved), then ${first}run install_relayer${into}. To keep it, skip install_relayer and continue onboarding against the existing deployment.`,
         };
     }
 

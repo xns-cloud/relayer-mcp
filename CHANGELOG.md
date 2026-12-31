@@ -34,9 +34,13 @@
   It took them for another project's. When the Relayer itself is removed, it gives the folder to install into.
 - `install_relayer` names the port when Docker Desktop can't open it, on Windows too, and the container whose name the
   Relayer needs. A disk that fills up during the download is no longer reported as a network failure.
-- The steps to replace a Relayer that is in a folder other than the default one name that folder. Without it, the next
-  install stopped on that Relayer's Docker network, with no reason given; that failure now has its own sentence.
+- The steps to replace a Relayer that is in a folder other than the default one name that folder, and the command that
+  makes it yours when you can't write there. Without it, the next install stopped on that Relayer's Docker network, with
+  no reason given; that failure now has its own sentence.
 - `install_relayer` says so when `bind_address` isn't an address of this machine.
+- An install into the folder of an earlier Relayer saves that Relayer's `.env` and `docker-compose.yml` as `.bak` files
+  before it writes new ones. It wrote over them, and the owner's alert and mail settings were gone. It also keeps the
+  `BIND_ADDRESS` that was there, so a Relayer open on one address doesn't open on all of them.
 
 ## [0.24.1] — 2026-12-31
 

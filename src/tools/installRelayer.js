@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const { createDockerUtil, redactEndpoint, classifyDockerFailure, dockerErrorLine, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, resolveInstallDir, otherInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
+const { hostSystem, pathsOf, resolveInstallDir, replaceSteps, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
 const { validateHostAllowlist } = require('../lib/hostAllowlist');
 
 const BIND_ADDRESS_HELP = 'bind_address must be empty (all interfaces), an IPv4 address (e.g. "127.0.0.1"), or a bracketed IPv6 address (e.g. "[::1]") — the Compose ports host component is an IP address, not a hostname';
@@ -316,7 +316,7 @@ function portSentence({ key, port }, { ui_port, s3_port }, advice) {
 }
 
 function addressSentence(bindAddress) {
-    return `${bindAddress ? `bind_address ${bindAddress}` : 'The address the ports are opened on'} is not an address of this machine. Remove the leftover container with docker rm -f ${CONTAINER_NAME}, then run install_relayer again with an address this machine has, or without bind_address, which opens the ports on all of them.`;
+    return `${bindAddress ? `bind_address ${bindAddress}` : 'The address the ports are opened on'} is not an address of this machine. Remove the leftover container with docker rm -f ${CONTAINER_NAME}, then run install_relayer again with an address this machine has, or with bind_address 0.0.0.0, which opens the ports on all of them.`;
 }
 
 // A container of that name is there already: from a Relayer in another folder, whose
@@ -408,6 +408,41 @@ function withPortLines(fetchedEnv, portLines) {
     return `${fetchedEnv}\n${portLines}`;
 }
 
+/** The BIND_ADDRESS compose reads from an .env (the last one counts), without the colon behind it. '' when there is none to use. */
+function bindAddressIn(envText) {
+    const lines = (envText || '').match(/^BIND_ADDRESS=.*$/gm) || [''];
+    const value = lines.pop().replace('BIND_ADDRESS=', '').replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2').replace(/:$/, '');
+    return isValidBindAddress(value) ? value : '';
+}
+
+/** A file's text, or null when it isn't there. */
+async function readIfThere(fsp, file) {
+    try {
+        return await fsp.readFile(file, 'utf8');
+    } catch (err) {
+        if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+        throw safeError(`${file} is there but can't be read, so it can't be saved before it is replaced. Nothing was changed. Let this user read it, then run install_relayer again.`, err);
+    }
+}
+
+/** Save a file's text beside it as .bak, or as .bak2 and so on when an earlier one is there. */
+async function saveBeside(fsp, file, text) {
+    for (let n = 1; ; n += 1) {
+        const saved = `${file}.bak${n === 1 ? '' : n}`;
+        try {
+            await fsp.writeFile(saved, text, { mode: ENV_FILE_MODE, flag: 'wx' });
+            return saved;
+        } catch (err) {
+            if (err.code !== 'EEXIST') throw err;
+        }
+    }
+}
+
+function savedSentence(saved, whenToPutBack) {
+    if (saved.length === 0) return '';
+    return ` What was in the folder is saved as ${saved.join(' and ')}. The new files have none of the owner's own settings: put any back from there, ${whenToPutBack}.`;
+}
+
 /**
  * Tool 4: install_relayer
  * AC-12: confirms "containers starting"; no manual shell.
@@ -447,7 +482,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
         'install_relayer',
         {
             title: 'Install the Relayer',
-            description: 'Install and start the XNS Relayer. By default fetches the canonical release channel bundle — relayer + the Prometheus/Grafana monitoring stack — and its .env from releases.xns.tech (anonymous pull), appends the ports to that .env, then runs docker compose up -d — the user does NOT need to author any file. If the release files cannot be downloaded or used, it stops, says why and what to do, and installs nothing. A failure names its cause (port in use, image pull refused, Docker stopped, out of disk, Docker socket permission) and the command that fixes it. Pass compose_url only to override with a custom compose; it must be https on releases.xns.tech, a file:// URL, or a loopback, private-network or .local host (any other host is refused before anything is downloaded).\n\nIMPORTANT — two machines: this tool writes docker-compose.yml and .env on the machine running the MCP, then starts the containers on whichever machine the Docker daemon is on. When DOCKER_HOST or an ssh:// Docker context points at a daemon on another machine, the tool refuses: it writes nothing and starts nothing, and returns an error naming the Docker host. Run the MCP on the Docker host (Node.js 24 there) and install from there.\n\nExposure decisions on this surface:\n\n1. BINDING — bind_address controls which host network interface Docker publishes ports on. Default: empty (all interfaces — the dashboard answers from any machine on the LAN with zero configuration). Set to "127.0.0.1" for loopback-only, or a specific interface IP. The value is passed to docker compose via env as BIND_ADDRESS; it takes effect only if the compose file used for the install references BIND_ADDRESS in its port declarations. When bind_address is set and the release compose does not use BIND_ADDRESS on every published port, the tool stops before installing anything and says so. A compose_url override is fetched remotely and may not honor it. The prerequisite check (check_prerequisites) probes port availability by binding 0.0.0.0 regardless of this setting.\n\n2. UI TLS — ui_tls_enabled describes whether the admin UI listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host.\n\n3. S3 TLS — s3_tls_enabled describes whether the S3 gateway listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host; S3 clients must be configured to use the HTTPS endpoint.',
+            description: 'Install and start the XNS Relayer. By default fetches the canonical release channel bundle — relayer + the Prometheus/Grafana monitoring stack — and its .env from releases.xns.tech (anonymous pull), appends the ports to that .env, then runs docker compose up -d — the user does NOT need to author any file. A docker-compose.yml or .env that is already in the folder is saved beside it as .bak before it is replaced, and the answer names the copy. If the release files cannot be downloaded or used, it stops, says why and what to do, and installs nothing. A failure names its cause (port in use, image pull refused, Docker stopped, out of disk, Docker socket permission) and the command that fixes it. Pass compose_url only to override with a custom compose; it must be https on releases.xns.tech, a file:// URL, or a loopback, private-network or .local host (any other host is refused before anything is downloaded).\n\nIMPORTANT — two machines: this tool writes docker-compose.yml and .env on the machine running the MCP, then starts the containers on whichever machine the Docker daemon is on. When DOCKER_HOST or an ssh:// Docker context points at a daemon on another machine, the tool refuses: it writes nothing and starts nothing, and returns an error naming the Docker host. Run the MCP on the Docker host (Node.js 24 there) and install from there.\n\nExposure decisions on this surface:\n\n1. BINDING — bind_address controls which host network interface Docker publishes ports on. Default: empty (all interfaces — the dashboard answers from any machine on the LAN with zero configuration). Set to "127.0.0.1" for loopback-only, or a specific interface IP. The value is passed to docker compose via env as BIND_ADDRESS; it takes effect only if the compose file used for the install references BIND_ADDRESS in its port declarations. When bind_address is set and the release compose does not use BIND_ADDRESS on every published port, the tool stops before installing anything and says so. A compose_url override is fetched remotely and may not honor it. The prerequisite check (check_prerequisites) probes port availability by binding 0.0.0.0 regardless of this setting.\n\n2. UI TLS — ui_tls_enabled describes whether the admin UI listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host.\n\n3. S3 TLS — s3_tls_enabled describes whether the S3 gateway listens on HTTPS in addition to HTTP. Default: false (off). This switch is described here for decision visibility; it is NOT wired to behavior in this version — setting it to true is accepted but has no effect until a future release ships the listener. Cost when enabled: requires a TLS certificate and key provisioned on the host; S3 clients must be configured to use the HTTPS endpoint.',
             inputSchema: {
                 install_path: z.string().optional().describe('Folder to install the compose file into. Leave it out for the default: xns-relayer in the home folder on a Mac and on Windows; on Linux /opt/xns-relayer where this user can write there, else xns-relayer in the home folder. A leading ~ is the home folder.'),
                 ui_port: z.number().int().min(1).max(65535).optional().default(8888).describe('Host port for the Relayer admin/customer UI (container 8888). Docker publishes this port on the interface chosen by bind_address.'),
@@ -455,7 +490,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 compose_url: z.string().url().optional().describe('OPTIONAL override: URL to a custom docker-compose.yml. Allowed: https on releases.xns.tech, a file:// URL (a .yml or .yaml compose file on this machine), or a loopback, private-network or .local host; any other host is refused. Omit for the normal released install. When provided, bind_address is passed to docker compose via env but the downloaded compose must use the BIND_ADDRESS variable in its port declarations for it to take effect.'),
                 // R5 input boundary — see isValidBindAddress above for why each
                 // documented address form is validated whole rather than by charset.
-                bind_address: z.string().max(255).refine(isValidBindAddress, BIND_ADDRESS_HELP).optional().default('').describe('Host network interface for Docker port publication. Default: empty string (all interfaces — reachable from any machine on the LAN). Set to "127.0.0.1" for loopback-only access, or a specific interface IP to restrict reachability. Accepted forms: empty, an IPv4 address, or a bracketed IPv6 address (e.g. "[::1]"). Hostnames are rejected — the Compose ports host component is an IP address. This value is passed to docker compose via env, and on the default path it is also written into the .env this installer authors (the compose_url override path writes no .env). On the default path the installer checks the fetched channel compose for BIND_ADDRESS and stops, installing nothing, when it is absent. On the compose_url path the fetched compose must reference the BIND_ADDRESS variable in its port declarations for the setting to take effect — this installer cannot verify that.'),
+                bind_address: z.string().max(255).refine(isValidBindAddress, BIND_ADDRESS_HELP).optional().default('').describe('Host network interface for Docker port publication. Default: empty string (all interfaces — reachable from any machine on the LAN), or the address in the .env that is already in the folder. Set to "127.0.0.1" for loopback-only access, or a specific interface IP to restrict reachability. Accepted forms: empty, an IPv4 address, or a bracketed IPv6 address (e.g. "[::1]"). Hostnames are rejected — the Compose ports host component is an IP address. This value is passed to docker compose via env, and on the default path it is also written into the .env this installer authors (the compose_url override path writes no .env). On the default path the installer checks the fetched channel compose for BIND_ADDRESS and stops, installing nothing, when it is absent. On the compose_url path the fetched compose must reference the BIND_ADDRESS variable in its port declarations for the setting to take effect — this installer cannot verify that.'),
                 ui_tls_enabled: z.boolean().optional().default(false).describe('Whether the admin UI should listen on HTTPS in addition to HTTP. Default: false (off — HTTP only). NOT WIRED in this version: accepted but has no effect until a future release ships the TLS listener. Cost when enabled: requires a TLS certificate and key provisioned on the host.'),
                 s3_tls_enabled: z.boolean().optional().default(false).describe('Whether the S3 gateway should listen on HTTPS in addition to HTTP. Default: false (off — HTTP only). NOT WIRED in this version: accepted but has no effect until a future release ships the TLS listener. Cost when enabled: requires a TLS certificate and key provisioned on the host; S3 clients must be configured to use the HTTPS endpoint.'),
             },
@@ -467,6 +502,8 @@ module.exports = function registerInstallRelayer(server, options = {}) {
         },
         async ({ install_path, ui_port, s3_port, compose_url, bind_address, ui_tls_enabled, s3_tls_enabled }) => {
             let composePath;
+            let bindAddress = bind_address;
+            const saved = [];
             try {
                 const { execFile: nodeExecFile } = require('child_process');
                 const execFileFn = _execFile || nodeExecFile;
@@ -537,8 +574,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // would make compose up fail with a confusing name conflict.
                 const existing = await docker.findContainer(CONTAINER_NAME);
                 if (existing) {
-                    const folder = install_path ? null : otherInstallDir(existing.folder, system);
-                    const again = folder ? `run install_relayer again with install_path ${folder}, the folder it is in now` : 'run install_relayer again';
+                    const { first, into } = replaceSteps(existing.folder, installDir, system);
                     return {
                         content: [{
                             type: 'text',
@@ -546,7 +582,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                                 success: false,
                                 error: `An existing '${CONTAINER_NAME}' container was found (status: ${existing.status}; image: ${existing.image}). install_relayer performs fresh installs only — it does not upgrade an existing deployment in place.`,
                                 existing_container: existing,
-                                remediation: `To replace it with this install: 1) stop the existing container: docker stop ${CONTAINER_NAME}; 2) remove it: docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 3) ${again}. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
+                                remediation: `To replace it with this install: 1) stop the existing container: docker stop ${CONTAINER_NAME}; 2) remove it: docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 3) ${first}run install_relayer again${into}. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
                             }, null, 2),
                         }],
                         isError: true,
@@ -644,7 +680,20 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     }
                 };
 
-                const bindPrefix = bind_address ? `${bind_address}:` : '';
+                // What an earlier install left here. Its files are saved before they are replaced,
+                // and a Relayer that was open on one address only doesn't open on all of them.
+                const oldCompose = await readIfThere(fsp, composePath);
+                const oldEnv = await readIfThere(fsp, envPath);
+                bindAddress = bind_address || bindAddressIn(oldEnv);
+                const saveIfReplaced = async (file, oldText, newText) => {
+                    if (oldText !== null && oldText !== String(newText)) saved.push(await saveBeside(fsp, file, oldText));
+                };
+                const writeCompose = async (body) => {
+                    await saveIfReplaced(composePath, oldCompose, body);
+                    await fsp.writeFile(composePath, body);
+                };
+
+                const bindPrefix = bindAddress ? `${bindAddress}:` : '';
                 const desktopMounts = !compose_url && runsDockerDesktop(system.platform, dockerProbe.operatingSystem);
                 let source;
                 if (compose_url) {
@@ -660,7 +709,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                         }
                         throw safeError('Failed to download compose file', err);
                     });
-                    await inInstallDir(() => fsp.writeFile(composePath, body));
+                    await inInstallDir(() => writeCompose(body));
                     source = 'compose_url';
                 } else {
                     // Default path: download the release compose and its .env
@@ -668,12 +717,15 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     // every check passes is the install folder made and written,
                     // so a stop leaves it exactly as it was.
                     const portLines = `UI_PORT=${ui_port}\nS3_PORT=${s3_port}\nBIND_ADDRESS=${bindPrefix}\n`;
-                    const { composeText, fetchedEnv } = await stageReleaseFiles(bind_address);
+                    const { composeText, fetchedEnv } = await stageReleaseFiles(bindAddress);
                     await makeInstallDir();
-                    await inInstallDir(() => fsp.writeFile(composePath, desktopMounts ? withDockerDesktopMounts(composeText) : composeText));
+                    // The .env first: a stop after it leaves the owner's settings in both places.
+                    const envText = withPortLines(fetchedEnv, portLines);
+                    await inInstallDir(() => saveIfReplaced(envPath, oldEnv, envText));
+                    await inInstallDir(() => writeCompose(desktopMounts ? withDockerDesktopMounts(composeText) : composeText));
                     // The .env holds webhook/SMTP secrets: owner-only. The mode on
                     // writeFile covers a new file; chmod covers one that existed.
-                    await inInstallDir(() => fsp.writeFile(envPath, withPortLines(fetchedEnv, portLines), { mode: ENV_FILE_MODE }));
+                    await inInstallDir(() => fsp.writeFile(envPath, envText, { mode: ENV_FILE_MODE }));
                     await inInstallDir(() => fsp.chmod(envPath, ENV_FILE_MODE));
                     source = 'channel';
                 }
@@ -698,7 +750,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                         type: 'text',
                         text: JSON.stringify({
                             success: true,
-                            message: 'XNS Relayer containers are starting. Use check_relayer_health to monitor when all services are ready.',
+                            message: 'XNS Relayer containers are starting. Use check_relayer_health to monitor when all services are ready.' + savedSentence(saved, `then run docker compose -f "${composePath}" up -d`),
                             compose_path: composePath,
                             install_path: installDir,
                             source,
@@ -717,8 +769,9 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                             // says null rather than restating 8888/9000 it cannot stand
                             // behind (correct-or-absent, same rule as the port readout).
                             binding: {
-                                bind_address: bind_address || '0.0.0.0 (all interfaces)',
-                                bind_address_applied: bindAddressApplied(source, bind_address),
+                                bind_address: bindAddress || '0.0.0.0 (all interfaces)',
+                                bind_address_applied: bindAddressApplied(source, bindAddress),
+                                ...(bindAddress !== bind_address && { bind_address_from: `the .env that was in ${installDir}; pass bind_address 0.0.0.0 to open the ports on all interfaces` }),
                                 ui: { host_port: ui_port, container_port: compose_url ? null : 8888 },
                                 s3: { host_port: s3_port, container_port: compose_url ? null : 9000 },
                                 composed_from: compose_url
@@ -735,7 +788,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 };
             } catch (err) {
                 console.error(`[install_relayer] ${err.message}${err.cause ? `: ${err.cause.message}` : ''}`);
-                return errorResponse(`Relayer installation failed: ${failureReason(err, { ports: { ui_port, s3_port }, bindAddress: bind_address, composePath }, advice)}`);
+                return errorResponse(`Relayer installation failed: ${failureReason(err, { ports: { ui_port, s3_port }, bindAddress, composePath }, advice)}${savedSentence(saved, 'once the install works')}`);
             }
         },
     );

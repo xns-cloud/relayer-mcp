@@ -54,10 +54,11 @@ function execFileStandIn({ docker = {}, downloads = {}, files = {}, operatingSys
 
 /**
  * A disk in memory. `mkdirError`, `writeErrors` (by file name) and `chmodError` are what
- * the system says in the install folder, which is new unless `folderIsThere`.
+ * the system says in the install folder, which is new unless `folderIsThere`. `onDisk` maps
+ * the path of a file that is there to its text, or to the error a read of it gives.
  */
-function diskStandIn({ mkdirError, writeErrors = {}, chmodError, folderIsThere }) {
-    const files = {};
+function diskStandIn({ mkdirError, writeErrors = {}, chmodError, folderIsThere, onDisk = {} }) {
+    const files = { ...onDisk };
     return {
         files,
         mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
@@ -66,10 +67,15 @@ function diskStandIn({ mkdirError, writeErrors = {}, chmodError, folderIsThere }
             if (mkdirError) throw mkdirError;
             return folderIsThere ? undefined : dir;
         }),
-        readFile: jest.fn(async (file) => files[file]),
-        writeFile: jest.fn(async (file, body) => {
+        readFile: jest.fn(async (file) => {
+            if (!(file in files)) throw osError('ENOENT');
+            if (files[file] instanceof Error) throw files[file];
+            return files[file];
+        }),
+        writeFile: jest.fn(async (file, body, options) => {
             const error = writeErrors[path.win32.basename(file)];
             if (error) throw error;
+            if (options?.flag === 'wx' && file in files) throw osError('EEXIST');
             files[file] = body;
         }),
         chmod: jest.fn(async () => { if (chmodError) throw chmodError; }),
@@ -80,11 +86,11 @@ function diskStandIn({ mkdirError, writeErrors = {}, chmodError, folderIsThere }
 }
 
 /** Run install_relayer on a system. `args` are the caller's own, so the schema's defaults apply. */
-async function install(system, { args = {}, mkdirError, writeErrors, chmodError, folderIsThere, ...machine } = {}) {
-    const disk = diskStandIn({ mkdirError, writeErrors, chmodError, folderIsThere });
+async function install(system, { args = {}, mkdirError, writeErrors, chmodError, folderIsThere, onDisk, canWrite, ...machine } = {}) {
+    const disk = diskStandIn({ mkdirError, writeErrors, chmodError, folderIsThere, onDisk });
     const execFile = execFileStandIn({ ...machine, files: disk.files });
     const server = { registerTool: jest.fn() };
-    require('../../tools/installRelayer')(server, { ...SYSTEMS[system], execFile, fs: disk, env: {} });
+    require('../../tools/installRelayer')(server, { ...SYSTEMS[system], ...(canWrite && { canWrite }), execFile, fs: disk, env: {} });
     const { schema, handler } = readRegistration(server);
     const result = await handler(z.object(schema).parse(args));
     const programs = (name) => execFile.mock.calls.filter(([cmd]) => cmd === name);
@@ -99,7 +105,7 @@ async function install(system, { args = {}, mkdirError, writeErrors, chmodError,
 }
 
 /** Run check_prerequisites on a system. `unreadable` are the folders whose free space can't be read. */
-async function checkPrerequisites(system, { portFree = async () => true, freeBytes = 500 * GB, unreadable = [], groupFile = 'docker:x:999:\n', ...machine } = {}) {
+async function checkPrerequisites(system, { portFree = async () => true, freeBytes = 500 * GB, unreadable = [], groupFile = 'docker:x:999:\n', canWrite, ...machine } = {}) {
     const { homedir } = SYSTEMS[system];
     const execFile = execFileStandIn(machine);
     const measured = [homedir, '/opt', '/var/lib/docker'];
@@ -111,6 +117,7 @@ async function checkPrerequisites(system, { portFree = async () => true, freeByt
     const server = { registerTool: jest.fn() };
     require('../../tools/checkPrerequisites')(server, {
         ...SYSTEMS[system],
+        ...(canWrite && { canWrite }),
         execFile,
         env: {},
         statfs,

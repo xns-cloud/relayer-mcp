@@ -199,7 +199,7 @@ docker stop xns-relayer
 docker rm xns-relayer   # does NOT delete the data directory
 ```
 
-then run `install_relayer` again. When that Relayer is in a folder other than the default one, pass its folder as `install_path`: its data and its Docker network are there, and an install in another folder stops on that network. Both tools name the folder. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).
+then run `install_relayer` again. When that Relayer is in a folder other than the default one, pass its folder as `install_path`: its data and its Docker network are there, and an install in another folder stops on that network. Both tools name the folder, and on Linux and a Mac the command that makes it yours when you can't write there. An install over an earlier one writes a new `docker-compose.yml` and `.env`. Files that were there and differ are saved beside them first, as `docker-compose.yml.bak` and `.env.bak` (`.bak2` and so on when that name is taken), so put your own settings, such as a webhook or mail password, back from there. A Relayer that was open on one address only stays so unless you pass `bind_address`. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).
 
 ## Remote Docker hosts
 

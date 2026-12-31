@@ -2,6 +2,10 @@
 
 const { z } = require('zod');
 
+// A folder with no files of an earlier install in it, and one beside it with the downloads.
+const nothingThere = async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); };
+const onlyDownloads = (text) => async (p) => (p.includes('xns-relayer-install-TEST') ? text : nothingThere());
+
 describe('install_relayer', () => {
     let server;
 
@@ -22,7 +26,7 @@ describe('install_relayer', () => {
     // TP-30: uses execFile, no shell (security non-negotiable)
     test('uses execFile for curl and fs for the folder, not exec/spawn', async () => {
         const execFileCalls = [];
-        const fs = { mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) };
+        const fs = { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) };
         const fakeExecFile = jest.fn((cmd, args, opts, cb) => {
             execFileCalls.push({ cmd, args });
             cb(null, '', '');
@@ -54,7 +58,7 @@ describe('install_relayer', () => {
     test('success → message says containers starting', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
-            fs: { mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockResolvedValue({ stdout: 'ok', stderr: '' }),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -78,7 +82,7 @@ describe('install_relayer', () => {
                 if (cmd === 'curl') return cb(new Error('download failed'));
                 cb(null, '', '');
             }),
-            fs: { mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn(),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -100,7 +104,7 @@ describe('install_relayer', () => {
     test('docker compose failure → error', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
-            fs: { mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockRejectedValue(new Error('compose failed')),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -125,8 +129,8 @@ describe('install_relayer', () => {
     const STAGE = require('path').join(require('os').tmpdir(), 'xns-relayer-install-TEST');
 
     // Per-path fake fs. A path reads what curl wrote there (see curlWritingInto)
-    // or, when nothing was written, `fetchedEnv` for a .env and DEFAULT_COMPOSE
-    // for a docker-compose.yml — the release files curl "downloaded".
+    // or, in the temporary folder when nothing was written, `fetchedEnv` for the .env
+    // and DEFAULT_COMPOSE for the docker-compose.yml: the release files curl "downloaded".
     // Any other path is ENOENT.
     // The publisher refuses to ship a release .env without this line.
     const RELEASE_PROFILE_LINE = 'COMPOSE_PROFILES=${RELAYER_AUDIT_MODE:-loki}\n';
@@ -138,8 +142,8 @@ describe('install_relayer', () => {
             writes,
             readFile: jest.fn(async (p) => {
                 if (p in writes) return writes[p];
-                if (p.endsWith('/.env')) return fetchedEnv;
-                if (p.endsWith('/docker-compose.yml')) return DEFAULT_COMPOSE;
+                if (p === `${STAGE}/.env`) return fetchedEnv;
+                if (p === `${STAGE}/docker-compose.yml`) return DEFAULT_COMPOSE;
                 throw Object.assign(new Error(`ENOENT: no such file, open '${p}'`), { code: 'ENOENT' });
             }),
             writeFile: jest.fn(async (p, data) => { writes[p] = data; }),
@@ -639,7 +643,7 @@ describe('install_relayer', () => {
     test('compose_url path → bind_address_applied says unknown', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
-            fs: { mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockResolvedValue({ stdout: '', stderr: '' }),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -824,7 +828,7 @@ describe('install_relayer', () => {
 
         function stubFs() {
             return {
-                readFile: jest.fn().mockResolvedValue('services: {}\nCOMPOSE_PROFILES=loki\n'),
+                readFile: jest.fn(onlyDownloads('services: {}\nCOMPOSE_PROFILES=loki\n')),
                 writeFile: jest.fn().mockResolvedValue(),
                 chmod: jest.fn().mockResolvedValue(),
                 mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
@@ -1060,7 +1064,7 @@ describe('install_relayer', () => {
             const handler = registerWithOptions({
                 execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
                 fs: {
-                    readFile: jest.fn().mockResolvedValue('COMPOSE_PROFILES=loki\n'),
+                    readFile: jest.fn(onlyDownloads('COMPOSE_PROFILES=loki\n')),
                     writeFile: jest.fn().mockResolvedValue(),
                     chmod: jest.fn().mockResolvedValue(),
                     mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),

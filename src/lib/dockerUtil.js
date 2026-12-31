@@ -79,8 +79,9 @@ const FAILURE_PATTERNS = [
     // Compose makes the network before any container.
     { key: 'network_taken', pattern: /pool overlaps with other one on this address space/i },
     { key: 'port_in_use', pattern: /port is already allocated|address already in use|only one usage of each socket address/i },
-    // A bind_address this machine doesn't have: Linux, macOS, Windows.
-    { key: 'address_missing', pattern: /can(?:not|'t) assign requested address|requested address is not valid in its context/i },
+    // A bind_address this machine doesn't have: Linux, macOS, Windows. A failed download can end
+    // in the same words, but it dials and never binds.
+    { key: 'address_missing', pattern: /\bbind\b[^\n]*: (?:can(?:not|'t) assign requested address|the requested address is not valid in its context)/i },
     // Docker Desktop puts this before the system's own reason, which on Windows can be a
     // port it has reserved, and is in the system's language.
     { key: 'port_refused', pattern: /ports are not available/i },

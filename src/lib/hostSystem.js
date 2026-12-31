@@ -87,18 +87,23 @@ function resolveInstallDir(installPath, options) {
 }
 
 /**
- * The folder of the Relayer that is there, when an install with no folder named would go
- * somewhere else. A Relayer is replaced in its own folder: its data is there, and its
- * network, which it leaves behind, can't be there twice. A folder this system can't name,
- * such as one in WSL seen from Windows, is no help.
+ * How to install over the Relayer that is there. That goes into its own folder: its data is
+ * there, and its network, which it leaves behind, can't be there twice. A folder this system
+ * can't name, such as one in WSL seen from Windows, is no help.
  *
  * @param {string|null|undefined} folder - from findContainer
- * @returns {string|null}
+ * @param {string} installDir - where the install goes as things are
+ * @returns {{first: string, into: string}} what goes before and after "run install_relayer"
  */
-function otherInstallDir(folder, options) {
-    const fullPath = hostSystem(options).platform === 'win32' ? /^(?:[a-z]:\\|\\\\)/i : /^\//;
-    if (!folder || !fullPath.test(folder)) return null;
-    return folder === defaultInstallDir(options) ? null : folder;
+function replaceSteps(folder, installDir, options) {
+    const { platform, canWrite } = hostSystem(options);
+    const fullPath = platform === 'win32' ? /^(?:[a-z]:\\|\\\\)/i : /^\//;
+    if (!folder || !fullPath.test(folder)) return { first: '', into: '' };
+    const refused = platform !== 'win32' && canWrite(folder) === false;
+    return {
+        first: refused ? `make its folder yours, which this user can't write to (sudo chown "$USER" "${folder}" "${folder}/docker-compose.yml" "${folder}/.env"), then ` : '',
+        into: folder === installDir ? '' : ` with install_path ${folder}, the folder it is in now`,
+    };
 }
 
 /** The key an environment uses for a name, whatever its case. Node keeps the first one in sort order on Windows. */
@@ -294,7 +299,7 @@ module.exports = {
     canWriteTo,
     defaultInstallDir,
     resolveInstallDir,
-    otherInstallDir,
+    replaceSteps,
     dockerEnv,
     runsDockerDesktop,
     adviceFor,

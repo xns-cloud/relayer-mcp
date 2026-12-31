@@ -3,7 +3,7 @@
 const path = require('path');
 const yaml = require('js-yaml');
 const { systems, dockerDesktop } = require('./fixtures/contracts/machine-needs.json');
-const { SYSTEMS, RELEASE_COMPOSE, COMPOSE_URL, ENV_URL, osError, install, checkPrerequisites } = require('./helpers/installStandIns');
+const { SYSTEMS, RELEASE_COMPOSE, RELEASE_ENV, COMPOSE_URL, ENV_URL, osError, install, checkPrerequisites } = require('./helpers/installStandIns');
 
 const folderIn = (platform) => (platform === 'win32' ? path.win32 : path.posix);
 
@@ -227,7 +227,106 @@ describe('install_relayer on each system', () => {
                 docker: { 'compose up': { error: { code: 1, killed: false }, stderr: `Error response from daemon: ${words}` } },
             });
 
-            expect(answer.error).toBe('Relayer installation failed: bind_address 10.9.9.9 is not an address of this machine. Remove the leftover container with docker rm -f xns-relayer, then run install_relayer again with an address this machine has, or without bind_address, which opens the ports on all of them.');
+            expect(answer.error).toBe('Relayer installation failed: bind_address 10.9.9.9 is not an address of this machine. Remove the leftover container with docker rm -f xns-relayer, then run install_relayer again with an address this machine has, or with bind_address 0.0.0.0, which opens the ports on all of them.');
+        });
+    });
+
+    test('a failed download that ends in the same words is not blamed on the address of the ports', async () => {
+        const pull = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp [2600:1f18::870c]:443: connect: cannot assign requested address';
+        const { answer } = await install('linux', { args: { bind_address: '127.0.0.1' }, docker: { 'compose up': { error: { code: 1, killed: false }, stderr: pull } } });
+
+        expect(answer.error).not.toContain('is not an address of this machine');
+    });
+
+    describe('an install into a folder with an earlier Relayer\'s files', () => {
+        const FOLDER = '/home/ana/relay';
+        const ENV = `${FOLDER}/.env`;
+        const COMPOSE = `${FOLDER}/docker-compose.yml`;
+        const PORTS = 'UI_PORT=8888\nS3_PORT=9000\nBIND_ADDRESS=\n';
+        const OWN = `${RELEASE_ENV}ALERT_WEBHOOK_URL=https://hooks.example.com/a\n${PORTS}`;
+        const again = (onDisk, args = {}, machine = {}) => install('linux', { args: { install_path: FOLDER, ...args }, folderIsThere: true, onDisk, operatingSystem: 'Ubuntu 24.04.3 LTS', ...machine });
+
+        test('the owner\'s settings → saved for this user only, and the answer says where', async () => {
+            const { answer, disk } = await again({ [ENV]: OWN, [COMPOSE]: RELEASE_COMPOSE });
+
+            expect(answer.success).toBe(true);
+            expect(disk.files).toEqual({ [ENV]: RELEASE_ENV + PORTS, [`${ENV}.bak`]: OWN, [COMPOSE]: RELEASE_COMPOSE });
+            expect(disk.writeFile.mock.calls[0]).toEqual([`${ENV}.bak`, OWN, { mode: 0o600, flag: 'wx' }]);
+            expect(answer.message).toContain(`What was in the folder is saved as ${ENV}.bak. The new files have none of the owner's own settings: put any back from there, then run docker compose -f "${COMPOSE}" up -d.`);
+        });
+
+        test('a compose file of the owner\'s own → saved too', async () => {
+            const { answer, disk } = await again({ [ENV]: OWN, [COMPOSE]: 'services: {}\n' });
+
+            expect(disk.files[`${COMPOSE}.bak`]).toBe('services: {}\n');
+            expect(answer.message).toContain(`saved as ${ENV}.bak and ${COMPOSE}.bak.`);
+        });
+
+        test('compose_url → the compose file that was there is saved, the .env stays', async () => {
+            const url = 'http://127.0.0.1/c.yml';
+            const { answer, disk } = await again({ [ENV]: OWN, [COMPOSE]: 'services: {}\n' }, { compose_url: url }, { downloads: { [url]: RELEASE_COMPOSE } });
+
+            expect(answer.success).toBe(true);
+            expect(disk.files).toEqual({ [ENV]: OWN, [COMPOSE]: RELEASE_COMPOSE, [`${COMPOSE}.bak`]: 'services: {}\n' });
+        });
+
+        test('the same files → nothing to save', async () => {
+            const { answer, disk } = await again({ [ENV]: RELEASE_ENV + PORTS, [COMPOSE]: RELEASE_COMPOSE });
+
+            expect(Object.keys(disk.files).sort()).toEqual([ENV, COMPOSE]);
+            expect(answer.message).not.toContain('saved');
+        });
+
+        test('only a port differs → saved, so the owner can see which one it was', async () => {
+            const { disk } = await again({ [ENV]: `${RELEASE_ENV}UI_PORT=8899\nS3_PORT=9000\nBIND_ADDRESS=\n` });
+
+            expect(disk.files[`${ENV}.bak`]).toContain('UI_PORT=8899');
+        });
+
+        test('an earlier .env.bak → kept, the next name is used', async () => {
+            const { disk } = await again({ [ENV]: OWN, [`${ENV}.bak`]: 'first', [`${ENV}.bak2`]: 'second' });
+
+            expect(disk.files).toMatchObject({ [`${ENV}.bak`]: 'first', [`${ENV}.bak2`]: 'second', [`${ENV}.bak3`]: OWN });
+        });
+
+        test('Docker fails after the files are replaced → the error says where they are saved', async () => {
+            const { answer } = await again({ [ENV]: OWN }, {}, { docker: { 'compose up': { error: { code: 1, killed: false }, stderr: 'no space left on device' } } });
+
+            expect(answer.error).toContain(`saved as ${ENV}.bak. The new files have none of the owner's own settings: put any back from there, once the install works.`);
+        });
+
+        test.each([
+            ['the .env can\'t be read', { [ENV]: osError('EACCES') }, {}, `${ENV} is there but can't be read, so it can't be saved before it is replaced. Nothing was changed. Let this user read it, then run install_relayer again.`],
+            ['the copy can\'t be written', { [ENV]: OWN }, { writeErrors: { '.env.bak': osError('EACCES') } }, `The folder ${FOLDER} can't be written to, so nothing was started.`],
+        ])('%s → nothing is replaced or started', async (_label, onDisk, machine, sentence) => {
+            const { answer, disk, composeUp } = await again(onDisk, {}, machine);
+
+            expect(answer.error).toContain(sentence);
+            expect(disk.files).toEqual(onDisk);
+            expect(composeUp).toBeUndefined();
+        });
+
+        test.each([
+            ['as this tool writes it', 'BIND_ADDRESS=127.0.0.1:', '127.0.0.1'],
+            ['the last one counts', 'BIND_ADDRESS=\nBIND_ADDRESS=[::1]:', '[::1]'],
+            ['in quotes, with a comment', 'BIND_ADDRESS="127.0.0.1:" # this machine only', '127.0.0.1'],
+        ])('a Relayer open on one address stays so: %s', async (_label, line, address) => {
+            const { answer, disk, composeUp } = await again({ [ENV]: `${RELEASE_ENV}${line}\n` });
+
+            expect(composeUp[2].env.BIND_ADDRESS).toBe(`${address}:`);
+            expect(disk.files[ENV]).toContain(`BIND_ADDRESS=${address}:\n`);
+            expect(answer.binding).toMatchObject({ bind_address: address, bind_address_from: expect.stringContaining('pass bind_address 0.0.0.0') });
+        });
+
+        test.each([
+            ['the caller\'s own address', { bind_address: '0.0.0.0' }, 'BIND_ADDRESS=127.0.0.1:', '0.0.0.0:'],
+            ['no address in the .env', {}, 'BIND_ADDRESS=', ''],
+            ['a name, which is no address', {}, 'BIND_ADDRESS=localhost:', ''],
+        ])('%s → not the one that was there', async (_label, args, line, prefix) => {
+            const { answer, composeUp } = await again({ [ENV]: `${RELEASE_ENV}${line}\n` }, args);
+
+            expect(composeUp[2].env.BIND_ADDRESS).toBe(prefix);
+            expect(answer.binding).not.toHaveProperty('bind_address_from');
         });
     });
 
@@ -263,10 +362,29 @@ describe('install_relayer on each system', () => {
             }
         });
 
-        test('the caller names a folder → it stands', async () => {
+        test('the caller names another folder → the steps still name the Relayer\'s own', async () => {
             const [fromInstall] = await stepsOf('linux', '/home/ana/relay', { install_path: '/srv/xns-relayer' });
 
+            expect(fromInstall).toContain(`3) run install_relayer again ${inItsFolder('/home/ana/relay')}. To keep`);
+        });
+
+        test('the caller names the Relayer\'s own folder → no install_path to add', async () => {
+            const [fromInstall] = await stepsOf('linux', '/home/ana/relay', { install_path: '~/relay' });
+
             expect(fromInstall).toContain('3) run install_relayer again. To keep');
+        });
+
+        test.each([
+            ['linux', '/opt/xns-relayer'],
+            ['darwin', '/Shared/relay'],
+        ])('%s, this user can\'t write to %s → the command that changes that comes first', async (system, folder) => {
+            const canWrite = (dir) => (dir.startsWith(SYSTEMS[system].homedir) ? undefined : false);
+            const { answer } = await install(system, { ...stoppedIn(folder), canWrite });
+            const { check } = await checkPrerequisites(system, { ...stoppedIn(folder), canWrite });
+            const first = `make its folder yours, which this user can't write to (sudo chown "$USER" "${folder}" "${folder}/docker-compose.yml" "${folder}/.env"), then run install_relayer`;
+
+            expect(answer.remediation).toContain(`3) ${first} again ${inItsFolder(folder)}. To keep`);
+            expect(check('existing_install').remediation).toContain(`then ${first} ${inItsFolder(folder)}. To keep`);
         });
     });
 
