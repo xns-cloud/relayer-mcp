@@ -10,6 +10,8 @@
 const path = require('path');
 const { spawn } = require('child_process');
 const INSTRUCTIONS = require('../lib/serverInstructions');
+const plugin = require('./fixtures/contracts/claude-code-plugin.json');
+const pkg = require('../../package.json');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 
@@ -47,7 +49,7 @@ describe('server introduction over stdio', () => {
         replies = await talkToServer([INITIALIZE, TOOLS_LIST], 2);
     }, 20000);
 
-    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and version 0.23.0', () => {
+    test('initialize returns the instructions (what XNS is, the price, the first tool and the plugin) and the version package.json carries', () => {
         const { instructions } = replies[0].result;
 
         expect(instructions).toBe(INSTRUCTIONS);
@@ -58,14 +60,10 @@ describe('server introduction over stdio', () => {
         expect(instructions.endsWith('The tools work the same without the plugin.')).toBe(true);
         // Claude Code cuts the instructions here; the card warning must arrive whole.
         expect(instructions.slice(0, 2048)).toContain('tell them it changes their plan.');
-        expect(instructions).toContain('xns-storage');
-        expect(instructions).toContain('set-up-xns-storage');
-        expect(instructions).toContain('use-xns-storage');
-        const add = instructions.indexOf('/plugin marketplace add xns-cloud/xns-storage-plugin');
-        const install = instructions.indexOf('/plugin install xns-storage@xns-cloud');
+        const [add, install] = plugin.paste.install.map((line) => instructions.indexOf(line));
         expect(add).toBeGreaterThanOrEqual(0);
         expect(install).toBeGreaterThan(add);
-        expect(replies[0].result.serverInfo.version).toBe('0.24.1');
+        expect(replies[0].result.serverInfo.version).toBe(pkg.version);
     });
 
     test('tools/list returns 23 tools, each with a title in plain words', () => {

@@ -6,12 +6,11 @@
 
 Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free. This is the XNS Relayer MCP, the MCP server for [XNS](https://xns.tech) that runs on your own machine. Provides 23 tools that let an AI agent set up the Relayer, the small gateway that runs on your own machine or on a cloud server, manage it day to day, and work with the buckets and files stored through it, over stdio.
 
-In Claude, use two plugins: `xns-relayer` registers this server and `xns-storage` adds the step-by-step skills. In Claude Code, run:
+In Claude Code, run these two lines in a terminal:
 
-```text
-/plugin marketplace add xns-cloud/xns-storage-plugin
-/plugin install xns-storage@xns-cloud
-/plugin install xns-relayer@xns-cloud
+```bash
+claude plugin marketplace add xns-cloud/xns-plugin
+claude plugin install xns-relayer@xns
 ```
 
 then say: set up XNS storage
@@ -41,12 +40,17 @@ The script installs Docker Engine and the compose plugin, adds you to the `docke
 
 Without the script, the MCP needs:
 
-- **Node.js 24+** — see [Installing Node.js 24](#installing-nodejs-24) if your distro ships an older version.
-- **Docker Engine** — on the same machine that runs the MCP. `install_relayer` refuses when the Docker daemon is on another machine (see [Remote Docker hosts](#remote-docker-hosts)).
+- **Node.js 24+** — see [Installing Node.js 24](#installing-nodejs-24).
+- **Docker, running** — on a Mac or on Windows, [Docker Desktop](https://docs.docker.com/desktop/). On Linux, Docker Engine with the compose plugin, and your user in the `docker` group. It has to be on the same machine that runs the MCP: `install_relayer` refuses when the Docker daemon is on another one (see [Remote Docker hosts](#remote-docker-hosts)).
+- **git, for Claude Code only** — it fetches the plugin with it.
+
+The Relayer's files go in `xns-relayer` in your home folder on a Mac or on Windows. On Linux they go in `/opt/xns-relayer` when you can write there, else in `~/xns-relayer`. To use another folder, give `install_relayer` an `install_path`.
 
 ### Installing Node.js 24
 
-Ubuntu's default apt repository only ships Node 18, which is too old. Two ways to get Node 24:
+**Mac or Windows:** install it from <https://nodejs.org/en/download>, then open your AI client again.
+
+**Linux:** Ubuntu's default apt repository only ships Node 18, which is too old. Two ways to get Node 24:
 
 **nvm** (recommended — no root required):
 
@@ -75,38 +79,28 @@ curl -fsSL 'https://releases.xns.tech/relayer/install.sh?src=github' | sh
 
 When Claude Code is present, the script also registers this server with it.
 
-To set it up yourself instead:
+On any other system, put the [requirements](#requirements) in place and set your client up as shown below. There is nothing else to install: npx fetches the package on demand. The steps are in [Use with Claude](#use-with-claude).
 
-**Claude Code** (with the plugins: `xns-relayer` registers this server, `xns-storage` adds the skills):
+## Use with Claude
 
-```text
-/plugin marketplace add xns-cloud/xns-storage-plugin
-/plugin install xns-storage@xns-cloud
-/plugin install xns-relayer@xns-cloud
+### Claude Code
+
+Run these two lines in a terminal:
+
+```bash
+claude plugin marketplace add xns-cloud/xns-plugin
+claude plugin install xns-relayer@xns
 ```
 
-Without the plugins, register it by hand:
+Or register the server by hand:
 
 ```bash
 claude mcp add --scope user relayer -- npx @xns-cloud/relayer-mcp@latest
 ```
 
-Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you or the install script made it: with both, the tools load twice. The `xns-storage` plugin carries no server, so it can go beside either.
+### Claude Desktop
 
-**Claude Desktop / any MCP client** — add to your `claude_desktop_config.json` (or equivalent):
-
-```json
-{
-  "mcpServers": {
-    "relayer": {
-      "command": "npx",
-      "args": ["@xns-cloud/relayer-mcp@latest"]
-    }
-  }
-}
-```
-
-**Cursor** — add to `.cursor/mcp.json`:
+Add this to your `claude_desktop_config.json`, then start Claude Desktop again. It is the same on macOS, Windows and Linux.
 
 ```json
 {
@@ -119,7 +113,15 @@ Do not add the `xns-relayer` plugin beside a `relayer` registration, whether you
 }
 ```
 
-No separate install step required — npx fetches the package on demand.
+### Other clients
+
+Use the settings above. This is where they go:
+
+| Client | Where the settings go |
+|---|---|
+| Cursor | `.cursor/mcp.json` in the project, or `~/.cursor/mcp.json` for every project |
+| Devin Desktop (formerly Windsurf) | `.devin/mcp_config.json` in the project, or the Customize page, then MCPs, then open the config file |
+| Cline | Choose MCP Servers, then Configure, then Configure MCP Servers |
 
 ## Tools
 
@@ -193,7 +195,7 @@ Both must be `https://` unless the host is `localhost`, a loopback address, a pr
 To replace an existing deployment:
 
 ```bash
-docker stop xns-relayer && docker rm xns-relayer   # does NOT delete the data directory
+docker rm -f xns-relayer   # does NOT delete the data directory
 ```
 
 then run `install_relayer` again. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).
@@ -210,17 +212,18 @@ To install, run the MCP on the Docker host (Node.js 24 there, MCP client pointed
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| MCP exits with "requires Node.js 24 or newer" | Distro Node is too old (Ubuntu apt ships Node 18) | [Installing Node.js 24](#installing-nodejs-24) |
+| MCP exits with "requires Node.js 24 or newer" | The installed Node is too old (Ubuntu apt ships Node 18) | [Installing Node.js 24](#installing-nodejs-24) |
 | `install_relayer` reports an existing `xns-relayer` container | A previous deployment (any channel) owns the container name | [Fresh installs vs. existing deployments](#fresh-installs-vs-existing-deployments) |
 | Port 8888/9000 already in use | Another service on the Docker host (another S3-compatible service squatting 9000) | Stop it, or install with custom ports: `install_relayer` `ui_port` / `s3_port` (health checks accept the same). After a failed `install_relayer`, remove the leftover container with `docker rm -f xns-relayer` before retrying |
-| Port 9443 already in use | Another service on the Docker host holds the S3 HTTPS port the release compose publishes | Stop that service (`sudo ss -ltnp 'sport = :9443'` names it); `ui_port` / `s3_port` do not move 9443. Then `docker rm -f xns-relayer` and retry |
-| Docker socket permission denied | You were added to the `docker` group after this session started, or not at all | `sudo usermod -aG docker $USER` if needed, then log out and back in |
-| Docker is not running | The Docker daemon is stopped | `sudo systemctl start docker` |
-| Not enough disk space | Under 10 GB free on the Docker root or the install directory | Free space there, then re-run |
+| Port 9443 already in use | Another service on the Docker host holds the S3 HTTPS port the release compose publishes | Stop that service (on Linux, `sudo ss -ltnp 'sport = :9443'` names it); `ui_port` / `s3_port` do not move 9443. Then `docker rm -f xns-relayer` and retry |
+| Docker refuses your user | On Linux, you were added to the `docker` group after this session started, or not at all. On Windows, your account is not in the `docker-users` group. On a Mac, Docker Desktop was opened by another user | Linux: `sudo usermod -aG docker $USER` if needed, then log out and back in. Windows: add your account to `docker-users`, then sign out and back in. Mac: quit Docker Desktop and open it again as the user you are signed in as |
+| Docker is not running | The Docker daemon is stopped | Linux: `sudo systemctl start docker`. Mac or Windows: open Docker Desktop and wait until it says it is running |
+| Docker does not answer | It is still starting, or Docker Desktop is paused | Wait until it is running, or resume Docker Desktop, then try again |
+| Not enough disk space | Under 10 GB free on the Docker root or the install directory. On a Mac or on Windows, under 10 GB free on your home drive, where Docker Desktop keeps its images | Free space there, then re-run |
 | Image pull refused | `releases.xns.tech` unreachable, or a stale registry login | Check the connection; `docker logout releases.xns.tech` |
 | Health checks fail but containers run on a remote Docker host | Ports 8888/9000 not reachable from the management node | Open them, or pass `host` / `endpoint` overrides |
 | `install_relayer` fails with "The Docker daemon is on <host>, not this machine" | `DOCKER_HOST` or an SSH/TCP Docker context points at another machine, and the install files would be written here instead | Run the MCP on that host and re-run, or unset `DOCKER_HOST` / use the default Docker context ([Remote Docker hosts](#remote-docker-hosts)) |
-| `install_relayer` fails with "Failed to create directory …" | The install path needs root on the machine running the MCP (common on macOS/Windows workstations for paths under `/opt`), or a regular file sits at or along it | Pass a writable `install_path`; the exact OS error is in the MCP server's stderr log |
+| `install_relayer` stops with "The folder … can't be written to" | Your user can't write in the install folder, or a regular file sits at or along its path | Run it again with `install_path` set to a folder you can write to |
 | `install_relayer` stops with '… nothing was installed' | The release files could not be downloaded, were incomplete, do not support the requested `bind_address`, or could not be held in the temporary folder | The message names it; then run `install_relayer` again |
 
 ## Authentication
