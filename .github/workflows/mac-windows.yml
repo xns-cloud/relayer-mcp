@@ -1,0 +1,58 @@
+# Tries the package on a Mac, on an Intel Mac and on Windows: packed, started with npx,
+# its tools counted, and install_relayer run with a stand-in for the docker command.
+# ci/proveInstall.js says what it checks. The result is in the run's summary.
+#
+# It publishes nothing. The code arrives here when GitLab mirrors main.
+name: Mac and Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Pack, start and install with a stand-in for Docker
+        run: node ci/proveInstall.js
+
+      # An Intel machine can run a Linux virtual machine, so a real Docker can be tried there.
+      # This part is extra: it may fail, and the summary says which step did.
+      - name: Start a real Docker with colima
+        id: colima
+        if: matrix.machine == 'macos-15-intel'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          brew install colima docker docker-compose
+          mkdir -p ~/.docker/cli-plugins
+          ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          colima start --vm-type vz --cpu 3 --memory 8 --disk 30
+          docker info
+      - name: Install the Relayer with it
+        id: relayer
+        if: steps.colima.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: node ci/proveInstall.js --real-docker
+      - name: Say how that went
+        if: matrix.machine == 'macos-15-intel' && !cancelled()
+        env:
+          COLIMA: ${{ steps.colima.outcome }}
+          RELAYER: ${{ steps.relayer.outcome }}
+        run: echo "With a real Docker (may fail) - colima $COLIMA, full install $RELAYER" >> "$GITHUB_STEP_SUMMARY"

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const { canWriteTo, defaultInstallDir } = require('../lib/hostSystem');
 const { checkNodeVersion } = require('../lib/nodeVersion');
+const { LINUX_ONLY } = require('../../ci/proveInstall');
 const { systems } = require('./fixtures/contracts/machine-needs.json');
 const { SYSTEMS, GB, osError, install, checkPrerequisites } = require('./helpers/installStandIns');
 
@@ -62,7 +63,6 @@ describe('what a person is told to do', () => {
     const oldContainer = { ps: { stdout: 'xns-relayer\tExited (0) 2 weeks ago\treleases.xns.tech/xns-relayer:release-latest\n' } };
 
     describe.each(['darwin', 'win32'])('on %s', (system) => {
-        const LINUX_ONLY = ['sudo', 'apt-get', 'systemctl', 'usermod', '/opt/', 'ss -tlnp', 'df -h', 'nvm', '&&', 'file:///home'];
         const expectNoLinuxAdvice = (text) => expect(LINUX_ONLY.filter((word) => text.includes(word))).toEqual([]);
         const words = (answer) => JSON.stringify(answer);
 
