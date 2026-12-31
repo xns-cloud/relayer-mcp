@@ -1,0 +1,50 @@
+# Makes the GitHub Release of a version tag, with the desktop file GitLab built.
+#
+# It starts when GitLab mirrors a vX.Y.Z tag to GitHub, and waits for that version to be on
+# npm, in the MCP Registry and in a GitLab release. ci/githubRelease.js does the work.
+#
+# DECISION: made here and not by a GitLab job. This run signs in with its own token, which
+# ends with the run, so no token is stored anywhere. And the tag is on GitHub, because it
+# started the run.
+#
+# Failed, or never started? Press "Run workflow" with the tag. A run goes on where the last
+# one stopped, and ends green when the release is complete.
+name: GitHub Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag, vX.Y.Z
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# One run per tag at a time. A second one waits for the first, then finds the work done.
+concurrency:
+  group: github-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # GitHub ends a job after 360 minutes. The script stops waiting at 330 and says what is missing.
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Make the release
+        run: node ci/githubRelease.js "$TAG"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          WAIT_MINUTES: '330'
+          GITHUB_TOKEN: ${{ github.token }}
