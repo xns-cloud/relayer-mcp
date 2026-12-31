@@ -12,7 +12,10 @@
 ### Fixed
 
 - `configure_vpd` reads the minimum number of hosts from the Relayer's own settings. It named a fixed 10 data and 20
-  parity hosts, which is lower than Relayers need. When the settings can't be read it says so and gives no number.
+  parity hosts, which is lower than Relayers need. When the settings don't confirm the number, it says so and gives none.
+- `configure_vpd` checks a selection before applying it. One that matches too few different hosts to hold a file is not
+  applied, and the current selection stays. It was reported as configured, and uploads then failed. The all-hosts default
+  is always applied.
 
 ## [0.24.0] — 2026-12-29
 

@@ -6,11 +6,34 @@ function createIsolatedTokenState(initial = null) {
 }
 
 /** GET /api/v1/config as relayer-ui answers it, cut to the two keys read here. */
+function configBody(saved, shipped = saved) {
+    return {
+        current: { HostIO: { HOSTIO_DATA_NUM: saved[0], HOSTIO_PARITY_NUM: saved[1] } },
+        defaults: { HostIO: { HOSTIO_DATA_NUM: { default: shipped[0] }, HOSTIO_PARITY_NUM: { default: shipped[1] } } },
+    };
+}
+
 function configGet(dataMin, parityMin) {
-    return jest.fn().mockResolvedValue({
-        status: 200,
-        data: { current: { HostIO: { HOSTIO_DATA_NUM: dataMin, HOSTIO_PARITY_NUM: parityMin } } },
-    });
+    return jest.fn().mockResolvedValue({ status: 200, data: configBody([dataMin, parityMin]) });
+}
+
+/** HOSTIO's EvaluateResponse for two lists of host keys. */
+function evaluated(dataHosts, parityHosts) {
+    return {
+        data: { matched: dataHosts, count: dataHosts.length },
+        parity: { matched: parityHosts, count: parityHosts.length },
+    };
+}
+
+/** A Relayer that evaluates to `answer` and accepts every apply, as HOSTIO does when each list is long enough. */
+function relayerPost(answer) {
+    return jest.fn().mockImplementation(async (url) => (url.endsWith('/evaluate')
+        ? { status: 200, data: answer }
+        : { status: 200, data: {} }));
+}
+
+function applied(post) {
+    return post.mock.calls.filter(([url]) => url.endsWith('/setexpressions'));
 }
 
 /** n host keys starting at `from`, so two lists can overlap by a known amount. */
@@ -98,9 +121,13 @@ describe('configure_vpd', () => {
     test.each([
         ['settings refused', jest.fn().mockResolvedValue({ status: 403, data: {} })],
         ['settings without the two keys', jest.fn().mockResolvedValue({ status: 200, data: { current: { HostIO: {} } } })],
-        ['a value that is not a count', jest.fn().mockResolvedValue({ status: 200, data: { current: { HostIO: { HOSTIO_DATA_NUM: '', HOSTIO_PARITY_NUM: 40 } } } })],
+        ['settings without the shipped values', jest.fn().mockResolvedValue({ status: 200, data: { current: configBody([80, 40]).current } })],
+        ['a value that is not a count', jest.fn().mockResolvedValue({ status: 200, data: configBody(['', 40]) })],
+        ['a web page instead of settings', jest.fn().mockResolvedValue({ status: 200, data: '<html></html>' })],
+        // An upgrade keeps the saved split, so an old file can hold one no longer in use.
+        ['a saved split the installed version does not ship', jest.fn().mockResolvedValue({ status: 200, data: configBody([48, 48], [80, 40]) })],
         ['settings request fails', jest.fn().mockRejectedValue(new Error('socket hang up'))],
-    ])('too few hosts, %s → says the minimum could not be read, gives no number', async (_name, get) => {
+    ])('too few hosts, %s → says the minimum could not be confirmed, gives no number', async (_name, get) => {
         registerWithOptions({
             httpClient: {
                 post: jest.fn().mockResolvedValue({ status: 400, data: 'not enough hosts' }),
@@ -114,7 +141,7 @@ describe('configure_vpd', () => {
         const parsed = JSON.parse(result.content[0].text);
 
         expect(parsed.too_few_hosts).toBe(true);
-        expect(parsed.message).toContain('could not be read');
+        expect(parsed.message).toContain('could not be confirmed');
         expect(parsed.message).not.toMatch(/\d/);
         expect(parsed).not.toHaveProperty('min_data_hosts');
         expect(parsed).not.toHaveProperty('min_parity_hosts');
@@ -301,13 +328,7 @@ describe('configure_vpd', () => {
         const get = configGet(80, 40);
         registerWithOptions({
             httpClient: {
-                post: jest.fn().mockResolvedValue({
-                    status: 200,
-                    data: {
-                        data: { matched: dataHosts, count: dataHosts.length },
-                        parity: { matched: parityHosts, count: parityHosts.length },
-                    },
-                }),
+                post: relayerPost(evaluated(dataHosts, parityHosts)),
                 get,
             },
         });
@@ -329,7 +350,7 @@ describe('configure_vpd', () => {
         expect(parsed.message).toContain(enough ? 'This selection meets it' : 'does not meet it');
     });
 
-    test('dry_run when the minimum cannot be read → counts still given, enough is not claimed', async () => {
+    test('dry_run when the minimum cannot be confirmed → counts still given, enough is not claimed', async () => {
         registerWithOptions({
             httpClient: {
                 post: jest.fn().mockResolvedValue({
@@ -351,6 +372,115 @@ describe('configure_vpd', () => {
         expect(parsed.message).toContain('is not known');
     });
 
+    test('dry_run of the all-hosts default with too few hosts → does not ask for broader criteria', async () => {
+        registerWithOptions({
+            httpClient: { post: relayerPost(evaluated(hosts(100), hosts(100))), get: configGet(80, 40) },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'true', parity_expression: 'true', dry_run: true });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.meets_minimum).toBe(false);
+        expect(parsed.message).not.toMatch(/broaden/i);
+        expect(parsed.message).toContain('still be loading');
+    });
+
+    // HOSTIO checks the two counts separately and would accept these 100 hosts.
+    test('apply with 100 hosts matching both, 120 needed → not sent, says uploads would fail', async () => {
+        const post = relayerPost(evaluated(hosts(100), hosts(100)));
+        registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'a' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(applied(post)).toHaveLength(0);
+        expect(parsed.success).toBe(false);
+        expect(parsed.too_few_hosts).toBe(true);
+        expect(parsed.matched_different_hosts).toBe(100);
+        expect(parsed.min_different_hosts).toBe(120);
+        expect(parsed.message).toContain('Not applied');
+        expect(parsed.message).toContain('uploads would fail');
+    });
+
+    test('apply with enough different hosts → sent once, success carries the counts', async () => {
+        const post = relayerPost(evaluated(hosts(130), hosts(130)));
+        registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'b' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(applied(post)).toHaveLength(1);
+        expect(applied(post)[0][1]).toEqual({ data: 'a', parity: 'b' });
+        expect(parsed.success).toBe(true);
+        expect(parsed.meets_minimum).toBe(true);
+        expect(parsed.matched_different_hosts).toBe(130);
+        expect(parsed.message).not.toContain('not checked');
+    });
+
+    test.each([
+        ['the minimum is not confirmed', relayerPost(evaluated(hosts(100), hosts(100))), jest.fn().mockResolvedValue({ status: 200, data: configBody([48, 48], [80, 40]) })],
+        ['the Relayer has no evaluate endpoint', jest.fn().mockImplementation(async (url) => (url.endsWith('/evaluate')
+            ? { status: 200, data: { success: false, state: 'upstream rejected the request' } }
+            : { status: 200, data: {} })), configGet(80, 40)],
+        ['evaluating times out', jest.fn().mockImplementation(async (url) => {
+            if (url.endsWith('/evaluate')) throw new Error('timeout of 15000ms exceeded');
+            return { status: 200, data: {} };
+        }), configGet(80, 40)],
+    ])('apply when %s → sent, and says the size was not checked', async (_name, post, get) => {
+        registerWithOptions({ httpClient: { post, get } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'a' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(applied(post)).toHaveLength(1);
+        expect(parsed.success).toBe(true);
+        expect(parsed.message).toContain('was not checked');
+        expect(parsed).not.toHaveProperty('meets_minimum', true);
+    });
+
+    // The default is the way back from a bad selection, so nothing may hold it.
+    test('apply of the all-hosts default → sent without evaluating, even when few hosts are known', async () => {
+        const post = relayerPost(evaluated(hosts(10), hosts(10)));
+        registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'true', parity_expression: 'true' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(applied(post)).toHaveLength(1);
+        expect(parsed.success).toBe(true);
+        expect(parsed.message).not.toContain('not checked');
+    });
+
+    test('a token refused on every request → one sign-in, then the authentication error', async () => {
+        const acquireToken = jest.fn().mockResolvedValue({ access_token: 'new', refresh_token: 'r', expires_at: Date.now() + 300000 });
+        registerWithOptions({
+            acquireToken,
+            httpClient: {
+                post: jest.fn().mockResolvedValue({ status: 401, data: {} }),
+                get: jest.fn().mockResolvedValue({ status: 401, data: {} }),
+            },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'a' });
+
+        expect(acquireToken).toHaveBeenCalledTimes(1);
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0].text).error).toContain('Authentication failed');
+    });
+
     // dry_run against a pre-evaluate Relayer: proxy wraps HOSTIO 404 as
     // {success:false, state:'...404'} → graceful not-supported, NOT an error.
     test('dry_run on pre-evaluate Relayer → preview_supported false, no isError', async () => {
@@ -360,7 +490,7 @@ describe('configure_vpd', () => {
                     status: 200,
                     data: { success: false, state: 'Request failed with status code 404' },
                 }),
-                get: jest.fn(),
+                get: configGet(80, 40),
             },
         });
 
@@ -376,6 +506,8 @@ describe('configure_vpd', () => {
         expect(parsed.success).toBe(false);
         expect(parsed.preview_supported).toBe(false);
         expect(parsed.message).toContain('does not support VPD preview');
+        expect(parsed.message).toContain('was not checked');
+        expect(parsed.min_different_hosts).toBe(120);
         expect(result.isError).toBeUndefined();
     });
 });

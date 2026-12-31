@@ -183,7 +183,10 @@ describe('T1 Contract-Gap: configureVpd string response body', () => {
                 }),
                 get: jest.fn().mockResolvedValue({
                     status: 200,
-                    data: { current: { HostIO: { HOSTIO_DATA_NUM: 80, HOSTIO_PARITY_NUM: 40 } } },
+                    data: {
+                        current: { HostIO: { HOSTIO_DATA_NUM: 80, HOSTIO_PARITY_NUM: 40 } },
+                        defaults: { HostIO: { HOSTIO_DATA_NUM: { default: 80 }, HOSTIO_PARITY_NUM: { default: 40 } } },
+                    },
                 }),
             },
         });
