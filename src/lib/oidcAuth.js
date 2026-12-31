@@ -9,6 +9,7 @@ const DEFAULT_KEYCLOAK_URL = 'https://auth.xns.tech/auth';
 const DEFAULT_REALM = 'scprime';
 const DEFAULT_CLIENT_ID = 'relayer-native';
 const DEFAULT_SIGNIN_TIMEOUT_MS = 1800000; // 30 minutes
+const WINDOWS_LINK_AFTER_MS = 120000; // 2 minutes
 
 /**
  * OIDC Authorization Code + PKCE (S256) token acquisition.
@@ -31,7 +32,10 @@ const DEFAULT_SIGNIN_TIMEOUT_MS = 1800000; // 30 minutes
  * @param {function} [opts.openBrowser] - Injected browser opener (testing)
  * @param {function} [opts.createServer] - Injected http.createServer (testing)
  * @param {function} [opts.onBrowserOpenFailed] - Called with the authorize URL when the
- *   browser cannot be opened; the loopback listener keeps waiting for the callback
+ *   browser cannot be opened; the loopback listener keeps waiting for the callback.
+ *   Windows doesn't say whether a browser opened, so there it is also called after two
+ *   minutes without a sign-in, with { mayHaveOpened: true } as the second argument
+ * @param {string} [opts.platform] - The system to answer for (testing)
  * @returns {Promise<{access_token: string, expires_at: number, refresh_token: string}>}
  */
 async function acquireToken(opts = {}) {
@@ -59,6 +63,7 @@ async function acquireToken(opts = {}) {
         createServer: _createServer,
         timeoutMs: opts.timeoutMs,
         onBrowserOpenFailed: opts.onBrowserOpenFailed,
+        platform: opts.platform,
     });
 
     // 5. Exchange code for tokens
@@ -154,6 +159,7 @@ function captureAuthCode(opts) {
 
     return new Promise((resolve, reject) => {
         let timeoutHandle;
+        let linkHandle;
         let capturedPort;
         let expectedState;
 
@@ -175,6 +181,7 @@ function captureAuthCode(opts) {
                 res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
                 res.end('<html><body><h1>Authentication failed</h1><p>You can close this window.</p></body></html>');
                 clearTimeout(timeoutHandle);
+                clearTimeout(linkHandle);
                 srv.close();
                 // Only the error code reaches the caller; error_description is free text.
                 const errorCode = /^[a-z_]{1,64}$/.test(error) ? error : 'unknown';
@@ -191,6 +198,7 @@ function captureAuthCode(opts) {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end('<html><body><h1>Authentication successful</h1><p>You can close this window and return to the agent.</p></body></html>');
             clearTimeout(timeoutHandle);
+            clearTimeout(linkHandle);
 
             // Capture redirect URI from the port stored in listen callback
             // BEFORE calling srv.close() — after close, srv.address() may return null
@@ -228,6 +236,7 @@ function captureAuthCode(opts) {
                 ? opts.timeoutMs
                 : DEFAULT_SIGNIN_TIMEOUT_MS;
             timeoutHandle = setTimeout(() => {
+                clearTimeout(linkHandle);
                 srv.close();
                 reject(new Error(`OIDC sign-in timed out after ${Math.round(timeoutMs / 60000)} minutes. Please try again.`));
             }, timeoutMs);
@@ -235,13 +244,18 @@ function captureAuthCode(opts) {
             // Open the browser. When that fails (no desktop, SSH, WSL) the person
             // can still sign in by hand, so hand the URL to the caller and keep
             // the listener waiting for the callback.
-            const reportOpenFailure = () => {
-                if (typeof opts.onBrowserOpenFailed === 'function') opts.onBrowserOpenFailed(authorizeUrl);
+            const giveLink = (about) => {
+                clearTimeout(linkHandle);
+                if (typeof opts.onBrowserOpenFailed === 'function') opts.onBrowserOpenFailed(authorizeUrl, about);
             };
+            if (hostSystem(opts).platform === 'win32') {
+                linkHandle = setTimeout(giveLink, WINDOWS_LINK_AFTER_MS, { mayHaveOpened: true });
+                linkHandle.unref();
+            }
             try {
-                Promise.resolve(openBrowser(authorizeUrl)).catch(reportOpenFailure);
+                Promise.resolve(openBrowser(authorizeUrl)).catch(() => giveLink());
             } catch {
-                reportOpenFailure();
+                giveLink();
             }
         });
     });

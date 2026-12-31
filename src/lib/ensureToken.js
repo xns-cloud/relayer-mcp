@@ -28,8 +28,10 @@ function signInFailureReason(err) {
 
 // The sign-in link redirects to 127.0.0.1:<port> on the machine running this
 // server, so the browser has to reach that port.
-function signInLinkMessage(url) {
-    const message = `Open this link in a browser on this machine to sign in to XNS (on WSL the Windows browser works), then call this tool again: ${url}`;
+function signInLinkMessage(url, mayHaveOpened) {
+    const message = mayHaveOpened
+        ? `Sign-in to XNS isn't finished. Finish it in the browser, then call this tool again. If no browser opened, open this link in a browser on this machine: ${url}`
+        : `Open this link in a browser on this machine to sign in to XNS (on WSL the Windows browser works), then call this tool again: ${url}`;
     let port = '';
     try {
         port = new URL(new URL(url).searchParams.get('redirect_uri')).port;
@@ -108,18 +110,18 @@ function createTokenManager(options = {}) {
         return raceSignInOrLink(pending);
     }
 
-    // Either the sign-in finishes, or the browser could not be opened and the
-    // person needs the link. The sign-in keeps running in that case. A call that
+    // Either the sign-in finishes, or the browser could not be opened (on Windows: may
+    // not have opened) and the person needs the link. The sign-in keeps running in that case. A call that
     // joins a pending sign-in gets the same race, so it never waits blind.
     function raceSignInOrLink(pending) {
         return Promise.race([
             pending.signIn,
-            pending.link.then((url) => {
+            pending.link.then(({ url, mayHaveOpened }) => {
                 pending.linkHandedOut = true;
                 const failure = lastSignInFailures.get(_tokenState);
                 lastSignInFailures.delete(_tokenState);
                 const prefix = failure ? `The last sign-in did not finish: ${failure}. ` : '';
-                const err = new Error(prefix + signInLinkMessage(url));
+                const err = new Error(prefix + signInLinkMessage(url, mayHaveOpened));
                 err.code = 'SIGNIN_LINK';
                 err.authorizeUrl = url;
                 throw err;
@@ -129,7 +131,9 @@ function createTokenManager(options = {}) {
 
     function startSignIn() {
         let reportLink;
-        const link = new Promise((resolve) => { reportLink = resolve; });
+        const link = new Promise((resolve) => {
+            reportLink = (url, about) => resolve({ url, ...about });
+        });
         const signIn = _acquireToken({ ...oidcOpts, onBrowserOpenFailed: reportLink })
             .then((newState) => {
                 _tokenState.set(newState);
