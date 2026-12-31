@@ -203,6 +203,7 @@ const LINUX = {
     port: {
         onRemoteHost: (port) => ` (e.g. ss -tlnp | grep ${port} on that host)`,
         cannotCheck: 'Ensure you have permission to bind ports. On Linux, non-root users may need to use ports above 1024.',
+        reserved: '',
     },
     timeLimit: TIME_LIMIT,
     composeFileUrl: 'file:///home/you/docker-compose.yml',
@@ -238,16 +239,20 @@ const MAC = {
     port: {
         onRemoteHost: () => '',
         cannotCheck: 'Ensure this app is allowed to open ports on this machine, then re-run check_prerequisites.',
+        reserved: '',
     },
     timeLimit: TIME_LIMIT,
     composeFileUrl: 'file:///Users/you/docker-compose.yml',
     node: ['Install Node.js 24 from https://nodejs.org/en/download, then open your AI client again.'],
 };
 
+const WINDOWS_RESERVED = 'netsh interface ipv4 show excludedportrange protocol=tcp lists the ports Windows keeps.';
+
 const WINDOWS = Object.assign({}, MAC, {
     accessRefused: refusedByDockerDesktop('Add your account to the docker-users group (Computer Management, Local Users and Groups), sign out and back in, open Docker Desktop, then try again.'),
     port: Object.assign({}, MAC.port, {
-        cannotCheck: `${MAC.port.cannotCheck} Windows may have reserved the port: netsh interface ipv4 show excludedportrange protocol=tcp lists the ports it keeps.`,
+        cannotCheck: `${MAC.port.cannotCheck} Windows may have reserved the port: ${WINDOWS_RESERVED}`,
+        reserved: ` ${WINDOWS_RESERVED}`,
     }),
     composeFileUrl: 'file:///C:/Users/you/docker-compose.yml',
 });

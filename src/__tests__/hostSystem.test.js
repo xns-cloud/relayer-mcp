@@ -195,7 +195,7 @@ describe('what a person is told to do', () => {
 
         test.each([
             ['darwin', allowTheApp],
-            ['win32', `${allowTheApp} Windows may have reserved the port: netsh interface ipv4 show excludedportrange protocol=tcp lists the ports it keeps.`],
+            ['win32', `${allowTheApp} Windows may have reserved the port: netsh interface ipv4 show excludedportrange protocol=tcp lists the ports Windows keeps.`],
             ['linux', 'Ensure you have permission to bind ports. On Linux, non-root users may need to use ports above 1024.'],
         ])('%s, listening gives EACCES → could not be checked', async (system, remediation) => {
             listeningGives('EACCES');

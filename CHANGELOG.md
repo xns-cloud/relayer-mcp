@@ -31,7 +31,9 @@
 - A Docker error with no advice of its own is shown in Docker's words. It was reported as Docker not running.
 - `check_prerequisites` calls a port in use only when it is, and gives the system's error code when it can't check one.
 - `check_prerequisites` passes the monitoring containers of a Relayer installed in a folder not named `xns-relayer`.
-  It took them for another project's.
+  It took them for another project's. When the Relayer itself is removed, it gives the folder to install into.
+- `install_relayer` names the port when Docker Desktop can't open it, on Windows too, and the container whose name the
+  Relayer needs. A disk that fills up during the download is no longer reported as a network failure.
 
 ## [0.24.1] — 2026-12-31
 

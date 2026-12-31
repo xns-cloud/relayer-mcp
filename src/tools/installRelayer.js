@@ -239,7 +239,7 @@ function bindUnsupportedMessage(bindAddress) {
 }
 
 function tempFolderMessage(tmpDir) {
-    return `The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
+    return `The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created, written or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
 }
 
 // The folder's name matters: Compose takes it as the project's name, which the
@@ -250,6 +250,9 @@ function folderRefusedMessage(dir) {
 
 // The disk is full, or this user's share of it is.
 const DISK_FULL_CODES = ['ENOSPC', 'EDQUOT'];
+
+// curl's exit code when it can't write what it downloaded.
+const CURL_CANNOT_WRITE = 23;
 
 // A mount in the short syntax: the dash, a quote if there is one, then source:target
 // and its options. The rest of the line (closing quote, comment) stays as it is.
@@ -278,7 +281,8 @@ function withDockerDesktopMounts(composeText) {
 
 // Fixed sentences per classified Docker failure (dockerUtil FAILURE_PATTERNS).
 // They never quote Docker's text: that goes to the server log only.
-// port_in_use is not here: its sentence depends on the port (portSentence).
+// The two port causes and name_taken are not here: their sentences depend on what
+// Docker named (portSentence, nameTakenSentence).
 const failureSentences = (advice) => ({
     permission_denied: advice.accessRefused.install,
     daemon_stopped: advice.dockerStopped.install,
@@ -290,18 +294,27 @@ const failureSentences = (advice) => ({
 // parameter moves it.
 const S3_TLS_PORT = 9443;
 
-// Port in use: name the port, the parameter that moves it, and the leftover
+// Port in use or refused: name the port, the parameter that moves it, and the leftover
 // Created container compose leaves behind, which a retry would collide with.
-function portSentence({ port }, { ui_port, s3_port }) {
+function portSentence({ key, port }, { ui_port, s3_port }, advice) {
     const retry = `remove the leftover container with docker rm -f ${CONTAINER_NAME} and run install_relayer again`;
     // DECISION: no new parameter for the 9443 port. Appending S3_TLS_PORT to the
     // .env would fix one install only (the channel .env is re-fetched each run)
     // and the schema has no other per-port knob for a port the Relayer does not
     // serve plain traffic on. The sentence says to free it.
-    if (port === S3_TLS_PORT) return `Port ${port} (the S3 HTTPS port) is already in use on this machine. Free it, ui_port and s3_port do not move it, then ${retry}.`;
-    if (port === ui_port) return `Port ${port} is already in use on this machine. Free it or pass a different ui_port, then ${retry}.`;
-    if (port === s3_port) return `Port ${port} is already in use on this machine. Free it or pass a different s3_port, then ${retry}.`;
-    return `A port this install publishes is already in use on this machine. Free it or pass a different ui_port / s3_port, then ${retry}.`;
+    const [state, more] = key === 'port_in_use'
+        ? ['is already in use on this machine', '']
+        : ["can't be opened on this machine: another program uses it, or the system has reserved it", advice.port.reserved];
+    if (port === S3_TLS_PORT) return `Port ${port} (the S3 HTTPS port) ${state}. Free it, ui_port and s3_port do not move it, then ${retry}.${more}`;
+    if (port === ui_port) return `Port ${port} ${state}. Free it or pass a different ui_port, then ${retry}.${more}`;
+    if (port === s3_port) return `Port ${port} ${state}. Free it or pass a different s3_port, then ${retry}.${more}`;
+    return `A port this install publishes ${state}. Free it or pass a different ui_port / s3_port, then ${retry}.${more}`;
+}
+
+// A container of that name is there already: from a Relayer in another folder, whose
+// Compose project has that folder's name, or from something else.
+function nameTakenSentence({ container }) {
+    return `A container named ${container} is already on this machine, and the Relayer needs that name. If it is from a Relayer you installed in another folder, pass that folder as install_path. If not, rename it (docker rename ${container} ${container}-old). Then run install_relayer again.`;
 }
 
 // The client-facing reason for a caught failure: this file's own message when
@@ -310,7 +323,8 @@ function portSentence({ port }, { ui_port, s3_port }) {
 function failureReason(err, ports, advice) {
     if (err.userSafe) return err.message;
     const cause = classifyDockerFailure(err);
-    if (cause?.key === 'port_in_use') return portSentence(cause, ports);
+    if (['port_in_use', 'port_refused'].includes(cause?.key)) return portSentence(cause, ports, advice);
+    if (cause?.key === 'name_taken') return nameTakenSentence(cause);
     if (cause) return failureSentences(advice)[cause.key];
     return 'See server log for detail.';
 }
@@ -577,6 +591,10 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 const stageReleaseFiles = async (bindAddress) => {
                     const host = new URL(channelComposeUrl).host;
                     const tmpDir = os.tmpdir();
+                    const downloadError = (file) => (err) => {
+                        const message = err.code === CURL_CANNOT_WRITE ? tempFolderMessage(tmpDir) : downloadFailedMessage(host, file);
+                        throw safeError(message, err);
+                    };
                     const readStaged = (file) => fsp.readFile(file, 'utf8').catch((err) => {
                         throw safeError(tempFolderMessage(tmpDir), err);
                     });
@@ -588,9 +606,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     }
                     try {
                         const stagedCompose = path.join(stage, 'docker-compose.yml');
-                        await curlTo(channelComposeUrl, stagedCompose).catch((err) => {
-                            throw safeError(downloadFailedMessage(host, 'docker-compose.yml'), err);
-                        });
+                        await curlTo(channelComposeUrl, stagedCompose).catch(downloadError('docker-compose.yml'));
                         const composeText = await readStaged(stagedCompose);
                         // A bind_address the release compose ignores would publish
                         // the ports on every interface.
@@ -598,9 +614,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                             throw safeError(bindUnsupportedMessage(bindAddress));
                         }
                         const stagedEnv = path.join(stage, CHANNEL_ENV_FILE);
-                        await curlTo(channelEnvUrl, stagedEnv).catch((err) => {
-                            throw safeError(downloadFailedMessage(host, CHANNEL_ENV_FILE), err);
-                        });
+                        await curlTo(channelEnvUrl, stagedEnv).catch(downloadError(CHANNEL_ENV_FILE));
                         const fetchedEnv = await readStaged(stagedEnv);
                         // The publisher always ships this line, so its absence means a
                         // truncated or empty download. Without it no audit sidecar starts.

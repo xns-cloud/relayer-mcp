@@ -177,6 +177,11 @@ async function rejectionOf(promise) {
     throw new Error('expected the docker call to reject');
 }
 
+// What Docker Desktop passes on when Windows refuses a port.
+const WINDOWS_IN_USE = 'exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.';
+const WINDOWS_RESERVED = 'exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: An attempt was made to access a socket in a way forbidden by its access permissions.';
+const NAME_TAKEN = 'Error response from daemon: Conflict. The container name "/prometheus" is already in use by container "4c1e0f6b2a". You have to remove (or rename) that container to be able to reuse that name.';
+
 describe('classifyDockerFailure', () => {
     test.each([
         ['permission_denied', 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.47/info": dial unix /var/run/docker.sock: connect: permission denied'],
@@ -190,6 +195,10 @@ describe('classifyDockerFailure', () => {
         ['pull_refused', 'Error response from daemon: Head "https://releases.xns.tech/v2/xns-relayer/manifests/release-latest": unauthorized'],
         ['port_in_use', 'Error response from daemon: driver failed programming external connectivity on endpoint xns-relayer (0f3c): Bind for 0.0.0.0:8888 failed: port is already allocated'],
         ['port_in_use', 'Error response from daemon: failed to bind host port for 0.0.0.0:9000:172.18.0.2:9000/tcp: address already in use'],
+        ['port_in_use', 'Error response from daemon: Ports are not available: exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: address already in use'],
+        ['port_in_use', `Error response from daemon: Ports are not available: ${WINDOWS_IN_USE}`],
+        ['port_refused', `Error response from daemon: Ports are not available: ${WINDOWS_RESERVED}`],
+        ['name_taken', NAME_TAKEN],
     ])('stderr → %s', async (key, stderr) => {
         const err = await rejectionOf(rejectingUtil(stderr).composeUp('/opt/xns-relayer/docker-compose.yml'));
         expect(classifyDockerFailure(err)?.key).toBe(key);
@@ -203,6 +212,14 @@ describe('classifyDockerFailure', () => {
         expect(classifyDockerFailure(err8888)).toEqual({ key: 'port_in_use', port: 8888 });
         expect(classifyDockerFailure(err9000)).toEqual({ key: 'port_in_use', port: 9000 });
         expect(classifyDockerFailure(errV6)).toEqual({ key: 'port_in_use', port: 18888 });
+    });
+
+    test('a port Windows reserved carries its number, a taken name its container', async () => {
+        const refused = await rejectionOf(rejectingUtil(`Ports are not available: ${WINDOWS_RESERVED}`).composeUp('/x/docker-compose.yml'));
+        const taken = await rejectionOf(rejectingUtil(NAME_TAKEN).composeUp('/x/docker-compose.yml'));
+
+        expect(classifyDockerFailure(refused)).toEqual({ key: 'port_refused', port: 9000 });
+        expect(classifyDockerFailure(taken)).toEqual({ key: 'name_taken', container: 'prometheus' });
     });
 
     // M-44: a pull failure that mentions a port is still a pull failure.

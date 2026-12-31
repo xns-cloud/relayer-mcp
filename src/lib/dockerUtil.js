@@ -60,6 +60,9 @@ function parseDockerEndpoint(endpoint) {
     }
 }
 
+// The release compose names its containers, so another one with such a name stops it.
+const CONTAINER_NAME_TAKEN = /the container name "\/?([\w.-]+)" is already in use/i;
+
 // Docker failure causes, first match wins (permission denied before daemon
 // stopped: a denied socket can also print "Is the docker daemon running?"; pull
 // refused before port in use: a pull error may mention a port).
@@ -73,7 +76,11 @@ const FAILURE_PATTERNS = [
     { key: 'daemon_stopped', pattern: /cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker API|open \/\/\.\/pipe\/\S+: The system cannot find the file specified/i },
     { key: 'out_of_disk', pattern: /no space left on device/i },
     { key: 'pull_refused', pattern: /pull access denied|requested access to the resource is denied|unauthorized|manifest unknown|failed to resolve reference/i },
-    { key: 'port_in_use', pattern: /port is already allocated|address already in use/i },
+    { key: 'port_in_use', pattern: /port is already allocated|address already in use|only one usage of each socket address/i },
+    // Docker Desktop puts this before the system's own reason, which on Windows can be a
+    // port it has reserved, and is in the system's language.
+    { key: 'port_refused', pattern: /ports are not available/i },
+    { key: 'name_taken', pattern: CONTAINER_NAME_TAKEN },
 ];
 
 // The host side of a bind in Docker's text: "0.0.0.0:8888", "[::]:8888",
@@ -88,14 +95,15 @@ const BIND_HOST_PORT = /(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]*\]):(\d{1,5})\b/
  * be mistaken for that cause. The returned key never carries Docker's text.
  *
  * @param {Error|null|undefined} err - Rejection from docker()/composeUp()
- * @returns {{key: string, port?: number|null}|null} null when nothing matches
+ * @returns {{key: string, port?: number|null, container?: string}|null} null when nothing matches
  */
 function classifyDockerFailure(err) {
     const stderr = err?.stderr;
     if (typeof stderr !== 'string' || stderr === '') return null;
     const match = FAILURE_PATTERNS.find(({ pattern }) => pattern.test(stderr));
     if (!match) return null;
-    if (match.key !== 'port_in_use') return { key: match.key };
+    if (match.key === 'name_taken') return { key: match.key, container: CONTAINER_NAME_TAKEN.exec(stderr)[1] };
+    if (!['port_in_use', 'port_refused'].includes(match.key)) return { key: match.key };
     const bind = BIND_HOST_PORT.exec(stderr);
     return { key: match.key, port: bind ? Number(bind[1]) : null };
 }

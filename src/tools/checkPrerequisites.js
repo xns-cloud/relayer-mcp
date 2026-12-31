@@ -276,21 +276,36 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
         }
     }
 
-    /** Containers named prometheus/alertmanager that are not this Relayer's. */
+    /** Containers named prometheus/alertmanager that are not known to be this Relayer's. */
     async function checkFixedNames(dockerState, dockerHost) {
         const name = 'fixed_container_names';
         if (dockerState !== 'ok' || dockerHost.remote) {
             return { name, passed: true, skipped: true, detail: 'Container-name check skipped — Docker is not readable on this machine.' };
         }
         // A Relayer installed in a folder of another name has that name as its project.
-        const ownProject = await docker.containerProject(RELAYER_CONTAINER) || RELAYER_PROJECT;
+        const relayerProject = await docker.containerProject(RELAYER_CONTAINER);
+        const ownProject = relayerProject || RELAYER_PROJECT;
         const foreign = [];
+        const projects = new Set();
         for (const containerName of FIXED_CONTAINER_NAMES) {
             const project = await docker.containerProject(containerName);
-            if (project !== null && project !== ownProject) foreign.push(containerName);
+            if (project === null || project === ownProject) continue;
+            foreign.push(containerName);
+            projects.add(project);
         }
         if (foreign.length === 0) {
             return { name, passed: true, detail: 'No other container is named prometheus or alertmanager' };
+        }
+        // With xns-relayer itself removed, as when it is being replaced, nothing says whose
+        // these are: a Relayer's from a folder of another name, or another program's.
+        const [project] = projects;
+        if (relayerProject === null && projects.size === 1 && project !== '') {
+            return {
+                name,
+                passed: false,
+                detail: `${foreign.join(' and ')} already ${foreign.length === 1 ? 'exists' : 'exist'}, from the Compose project ${project}; the Relayer needs those names`,
+                remediation: `If you installed a Relayer in a folder named ${project}, these are its own: pass that folder to install_relayer as install_path. If not, rename each one (docker rename ${foreign[0]} ${foreign[0]}-old), then re-run check_prerequisites.`,
+            };
         }
         return {
             name,

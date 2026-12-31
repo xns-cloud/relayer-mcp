@@ -180,6 +180,37 @@ describe('install_relayer on each system', () => {
         });
     });
 
+    describe('Docker can\'t start the containers', () => {
+        beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => {}));
+        afterEach(() => console.error.mockRestore());
+
+        const answerTo = async (system, stderr) => (await install(system, { docker: { 'compose up': { error: { code: 1, killed: false }, stderr } } })).answer.error;
+        const portNotAvailable = (port, words) => `Error response from daemon: Ports are not available: exposing port TCP 0.0.0.0:${port} -> 0.0.0.0:0: listen tcp 0.0.0.0:${port}: bind: ${words}`;
+        const again = 'then remove the leftover container with docker rm -f xns-relayer and run install_relayer again.';
+        const inUse = 'is already in use on this machine';
+        const refused = "can't be opened on this machine: another program uses it, or the system has reserved it";
+        const reservedPorts = ' netsh interface ipv4 show excludedportrange protocol=tcp lists the ports Windows keeps.';
+        const windowsInUse = 'Only one usage of each socket address (protocol/network address/port) is normally permitted.';
+        const windowsReserved = 'An attempt was made to access a socket in a way forbidden by its access permissions.';
+
+        test.each([
+            ['win32', 'in use', 9000, windowsInUse, `Port 9000 ${inUse}. Free it or pass a different s3_port, ${again}`],
+            ['win32', 'reserved', 8888, windowsReserved, `Port 8888 ${refused}. Free it or pass a different ui_port, ${again}${reservedPorts}`],
+            ['win32', 'reserved', 9443, windowsReserved, `Port 9443 (the S3 HTTPS port) ${refused}. Free it, ui_port and s3_port do not move it, ${again}${reservedPorts}`],
+            ['win32', 'refused in the words of another language', 9000, 'Der Zugriff auf einen Socket war unzulässig.', `Port 9000 ${refused}. Free it or pass a different s3_port, ${again}${reservedPorts}`],
+            ['darwin', 'in use', 9000, 'address already in use', `Port 9000 ${inUse}. Free it or pass a different s3_port, ${again}`],
+            ['darwin', 'refused', 9000, 'permission denied', `Port 9000 ${refused}. Free it or pass a different s3_port, ${again}`],
+        ])('%s, a port is %s (%i) → names it and the way out', async (system, _label, port, words, sentence) => {
+            expect(await answerTo(system, portNotAvailable(port, words))).toBe(`Relayer installation failed: ${sentence}`);
+        });
+
+        test('a container of that name is there → names it, and the folder it may come from', async () => {
+            const conflict = 'Error response from daemon: Conflict. The container name "/prometheus" is already in use by container "4c1e0f6b2a". You have to remove (or rename) that container to be able to reuse that name.';
+
+            expect(await answerTo('linux', conflict)).toBe('Relayer installation failed: A container named prometheus is already on this machine, and the Relayer needs that name. If it is from a Relayer you installed in another folder, pass that folder as install_path. If not, rename it (docker rename prometheus prometheus-old). Then run install_relayer again.');
+        });
+    });
+
     describe('the mounts of the release compose file', () => {
         const written = ({ disk, answer }) => disk.files[answer.compose_path];
         const mountsOf = (text) => Object.values(yaml.load(text).services).flatMap((service) => service.volumes || []);

@@ -977,6 +977,17 @@ describe('check_prerequisites', () => {
                 expect(failed(parsed).map((f) => f.name)).toEqual(expected);
             });
 
+            // The steps to replace a Relayer remove xns-relayer and leave these two.
+            test('xns-relayer is removed, its two are left → they may be its own, and the folder to pass', async () => {
+                const { parsed } = await run(build({ projects: { prometheus: 'relay', alertmanager: 'relay' } }));
+
+                expect(check(parsed, 'fixed_container_names')).toMatchObject({
+                    passed: false,
+                    detail: 'prometheus and alertmanager already exist, from the Compose project relay; the Relayer needs those names',
+                    remediation: 'If you installed a Relayer in a folder named relay, these are its own: pass that folder to install_relayer as install_path. If not, rename each one (docker rename prometheus prometheus-old), then re-run check_prerequisites.',
+                });
+            });
+
             test('no such containers → passes', async () => {
                 const { parsed } = await run(build());
 
