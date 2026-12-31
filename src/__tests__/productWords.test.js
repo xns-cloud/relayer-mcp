@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const INSTRUCTIONS = require('../lib/serverInstructions');
+const { newestVersion } = require('../../ci/releaseState');
 const plugin = require('./fixtures/contracts/claude-code-plugin.json');
 const settings = require('./fixtures/contracts/client-settings.json');
 const startPage = require('./fixtures/contracts/start-page.json');
@@ -67,14 +68,27 @@ function repoFiles() {
 }
 
 describe('product words', () => {
-    test('the top changelog entry is the version package.json carries, 0.24.1', () => {
-        const pkg = readJson('package.json');
-        const top = read('CHANGELOG.md').split('\n').find((l) => l.startsWith('## ['));
-        const match = /^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$/.exec(top);
+    describe('the changelog\'s first numbered entry', () => {
+        const { version } = readJson('package.json');
+        const { changelog, unreleasedHeading } = readJson('src/__tests__/fixtures/contracts/release-version.json');
+        const text = read(changelog.file);
+        const withoutUnreleased = text.slice(text.search(new RegExp(changelog.stampedHeading, 'm')));
+        const older = withoutUnreleased.split('\n').slice(1).join('\n');
 
-        expect(match).not.toBeNull();
-        expect(match[1]).toBe(pkg.version);
-        expect(pkg.version).toBe('0.24.1');
+        test('is the version package.json carries', () => {
+            expect(newestVersion(text)).toBe(version);
+        });
+
+        test('is found below an [Unreleased] heading', () => {
+            expect(newestVersion(`${unreleasedHeading}\n\n- A change.\n\n${withoutUnreleased}`)).toBe(version);
+        });
+
+        test('is another one when the entry for this version is missing', () => {
+            const found = newestVersion(`${unreleasedHeading}\n\n${older}`);
+
+            expect(found).toMatch(/^\d+\.\d+\.\d+$/);
+            expect(found).not.toBe(version);
+        });
     });
 
     test('the server instructions give the two plugin lines, end on the plugin being optional and pin no package version', () => {
