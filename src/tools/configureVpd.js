@@ -10,11 +10,17 @@ const RELAYER_UI_BASE = 'http://localhost:8888';
 
 const NOTHING_APPLIED = 'Preview only — nothing was applied.';
 
+/** HOSTIO reads an empty expression as all hosts too. */
+function matchesAllHosts(expression) {
+    return ['', 'true'].includes(expression.trim());
+}
+
 /** What to do about a selection that matches too few hosts. */
 function tooFewAdvice(isDefault) {
+    const loading = 'If this Relayer has just started, its host list may still be loading: try again in a few minutes.';
     return isDefault
-        ? 'Both expressions already match every host this Relayer knows of. Its host list may still be loading: preview again in a few minutes.'
-        : 'Broaden the criteria and preview again.';
+        ? `Both expressions already match every host this Relayer knows of. ${loading}`
+        : `${loading} Otherwise broaden the criteria, or use defaults ("true" for both expressions).`;
 }
 
 function previewMessage(minimum, meetsMinimum, isDefault) {
@@ -26,6 +32,21 @@ function previewMessage(minimum, meetsMinimum, isDefault) {
         return `${opening} This selection does not meet it. ${tooFewAdvice(isDefault)}`;
     }
     return `${opening} Whether this selection meets it is not known, so tell the operator that before applying it.`;
+}
+
+/**
+ * The counts for a selection about to be applied, or null when this Relayer
+ * can't evaluate it. HOSTIO then still compiles it and reports its own error.
+ * A request that gets no answer throws, so the selection is not sent.
+ */
+async function evaluateBeforeApply(post, relayerUiBase, minimum) {
+    const { status, data } = await post(`${relayerUiBase}/api/v1/proxy/hostio/evaluate`);
+    const failure = status === 200 ? proxyFailure(data) : `HTTP ${status}`;
+    if (failure) {
+        console.error(`[relayer-mcp] selection not evaluated before applying: ${failure}`);
+        return null;
+    }
+    return checkSelection(data, minimum);
 }
 
 /**
@@ -59,21 +80,6 @@ function previewMessage(minimum, meetsMinimum, isDefault) {
  * vpd-e1-hostio-evaluate). On Relayer builds that predate it, the proxy wraps
  * HOSTIO's 404 as {success:false, state} → reported as preview_supported:false.
  */
-/**
- * The counts for a selection about to be applied, or null when this Relayer
- * can't evaluate it. HOSTIO then still compiles it and reports its own error.
- */
-async function evaluateBeforeApply(post, relayerUiBase, minimum) {
-    try {
-        const { status, data } = await post(`${relayerUiBase}/api/v1/proxy/hostio/evaluate`);
-        if (status !== 200 || proxyFailure(data)) return null;
-        return checkSelection(data, minimum);
-    } catch (err) {
-        console.error(`[relayer-mcp] selection not evaluated before applying: ${err.message}`);
-        return null;
-    }
-}
-
 module.exports = function registerConfigureVpd(server, options = {}) {
     const http = options.httpClient || createHttpClient(options);
     const relayerUiBase = options.relayerUiBase || RELAYER_UI_BASE;
@@ -123,7 +129,7 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                 const get = (url) => signedIn((auth) => http.get(url, auth));
                 const post = (url) => signedIn((auth) => http.post(url, payload, auth));
 
-                const isDefault = data_expression === 'true' && parity_expression === 'true';
+                const isDefault = matchesAllHosts(data_expression) && matchesAllHosts(parity_expression);
                 let minimumRead;
                 const readMinimum = () => (minimumRead ??= readProviderMinimum(get, relayerUiBase));
 
@@ -186,7 +192,7 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                             type: 'text',
                             text: JSON.stringify({
                                 success: false,
-                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts: ${describeMinimum(minimum)}. Broaden the criteria or use defaults ("true" for both expressions).`,
+                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts: ${describeMinimum(minimum)}. ${tooFewAdvice(isDefault)}`,
                                 ...minimumFields(minimum),
                             }, null, 2),
                         }],
@@ -206,7 +212,7 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                                 type: 'text',
                                 text: JSON.stringify({
                                     success: false,
-                                    message: `Not enough hosts match your filter: ${describeMinimum(minimum)}. Try broadening your criteria or use defaults ("true" for both expressions).`,
+                                    message: `Not enough hosts match your filter: ${describeMinimum(minimum)}. ${tooFewAdvice(isDefault)}`,
                                     too_few_hosts: true,
                                     ...minimumFields(minimum),
                                 }, null, 2),

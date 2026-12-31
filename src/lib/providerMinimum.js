@@ -29,6 +29,8 @@ async function readProviderMinimum(get, relayerUiBase) {
         }
         return { data, parity, total: data + parity };
     } catch (err) {
+        // The person needs this link; without it every later request fails too.
+        if (err.code === 'SIGNIN_LINK') throw err;
         return unconfirmed(err.message);
     }
 }

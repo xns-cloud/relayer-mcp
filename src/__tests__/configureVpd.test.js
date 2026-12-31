@@ -428,10 +428,6 @@ describe('configure_vpd', () => {
         ['the Relayer has no evaluate endpoint', jest.fn().mockImplementation(async (url) => (url.endsWith('/evaluate')
             ? { status: 200, data: { success: false, state: 'upstream rejected the request' } }
             : { status: 200, data: {} })), configGet(80, 40)],
-        ['evaluating times out', jest.fn().mockImplementation(async (url) => {
-            if (url.endsWith('/evaluate')) throw new Error('timeout of 15000ms exceeded');
-            return { status: 200, data: {} };
-        }), configGet(80, 40)],
     ])('apply when %s → sent, and says the size was not checked', async (_name, post, get) => {
         registerWithOptions({ httpClient: { post, get } });
 
@@ -446,14 +442,78 @@ describe('configure_vpd', () => {
         expect(parsed).not.toHaveProperty('meets_minimum', true);
     });
 
+    test('apply when evaluating gets no answer → not sent', async () => {
+        const post = jest.fn().mockImplementation(async (url) => {
+            if (url.endsWith('/evaluate')) throw new Error('timeout of 15000ms exceeded');
+            return { status: 200, data: {} };
+        });
+        registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'a' });
+
+        expect(applied(post)).toHaveLength(0);
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('timeout of 15000ms exceeded');
+    });
+
+    test.each([
+        ['preview', true],
+        ['apply', undefined],
+    ])('%s of a custom selection with no hosts → says the host list may still be loading', async (_name, dry_run) => {
+        const post = relayerPost(evaluated([], []));
+        registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'a', dry_run });
+
+        expect(applied(post)).toHaveLength(0);
+        expect(result.content[0].text).toContain('still be loading');
+    });
+
+    test.each([
+        ['a wrapped refusal', { status: 200, data: { success: false, state: 'upstream rejected the request' } }],
+        ['a 400 for too few hosts', { status: 400, data: 'too few hosts' }],
+    ])('the all-hosts default refused with %s → is not told to broaden or use defaults', async (_name, answer) => {
+        registerWithOptions({ httpClient: { post: jest.fn().mockResolvedValue(answer), get: configGet(80, 40) } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'true', parity_expression: 'true' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(false);
+        expect(parsed.message).toContain('still be loading');
+        expect(parsed.message).not.toMatch(/broaden|use defaults/i);
+    });
+
+    test.each(['true', '"region" == "us-east"'])('a refused token with no browser, apply of %s → gives the sign-in link', async (expression) => {
+        const link = 'https://auth.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A5555%2Fcb';
+        registerWithOptions({
+            acquireToken: ({ onBrowserOpenFailed }) => { onBrowserOpenFailed(link); return new Promise(() => {}); },
+            httpClient: {
+                post: jest.fn().mockResolvedValue({ status: 401, data: {} }),
+                get: jest.fn().mockResolvedValue({ status: 401, data: {} }),
+            },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: expression, parity_expression: expression });
+
+        expect(result.content[0].text).toContain('https://auth.example/authorize');
+    });
+
     // The default is the way back from a bad selection, so nothing may hold it.
-    test('apply of the all-hosts default → sent without evaluating, even when few hosts are known', async () => {
+    test.each([['true', 'true'], ['', ' true ']])('apply of the all-hosts default (%j, %j) → sent without evaluating, even when few hosts are known', async (data_expression, parity_expression) => {
         const post = relayerPost(evaluated(hosts(10), hosts(10)));
         registerWithOptions({ httpClient: { post, get: configGet(80, 40) } });
 
         const { readRegistration } = require('./helpers/mockRegistration');
         const handler = readRegistration(server).handler;
-        const result = await handler({ data_expression: 'true', parity_expression: 'true' });
+        const result = await handler({ data_expression, parity_expression });
         const parsed = JSON.parse(result.content[0].text);
 
         expect(post).toHaveBeenCalledTimes(1);
