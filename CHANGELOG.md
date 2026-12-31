@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `install_relayer` works on a Mac and on Windows with Docker Desktop. It installs into `xns-relayer` in your home
+  folder and leaves out the disk mounts Docker Desktop refuses, which kept the monitoring from starting. The answer
+  says so in `docker_desktop_mounts`.
+- `install_path` takes a leading `~` as your home folder.
+- Each version's GitHub release carries the desktop extension file, as the GitLab release does.
+
+### Changed
+
+- On Linux, `install_relayer` with no folder named uses `/opt/xns-relayer` when you can write there, and `xns-relayer`
+  in your home folder when you can't. It stopped at a folder it couldn't make.
+- `install_relayer` stops before it downloads anything when Docker is missing, closed, still starting, refuses you, or
+  is set to Windows containers, and says what to do.
+- `check_prerequisites` and every failure of `install_relayer` give the steps for your system: Docker Desktop on a Mac
+  and on Windows, the Linux commands on Linux.
+- The Claude Code plugin comes from its own list: `claude plugin marketplace add xns-cloud/xns-plugin`, then
+  `claude plugin install xns-relayer@xns`.
+- One tag puts the same version on npm, the GitLab and GitHub releases and the MCP Registry. A step that finds its
+  version already out leaves it as it is.
+
+### Fixed
+
+- On a Mac and on Windows, Docker is found when it was installed while the AI client was open.
+- On Windows, the sign-in page opens with its whole address. It was cut at the first `&`.
+
 ## [0.24.1] — 2026-12-31
 
 ### Changed
