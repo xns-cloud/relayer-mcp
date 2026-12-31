@@ -2,6 +2,7 @@
 
 const net = require('net');
 const { execFile: nodeExecFile } = require('child_process');
+const { dockerEnv } = require('./hostSystem');
 
 // Where the Relayer image keeps the Muse token it starts its storage services with.
 const MUSE_TOKEN_PATH = '/relayer/conf/hostioauth';
@@ -66,8 +67,10 @@ const FAILURE_PATTERNS = [
     // Only a refused connection to the Docker API is a socket denial. Docker 28
     // and older word it "...to the Docker daemon socket", Docker 29 "...to the
     // docker API"; a bind-mount "permission denied" must not match.
-    { key: 'permission_denied', pattern: /permission denied while trying to connect to the docker/i },
-    { key: 'daemon_stopped', pattern: /cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker API/i },
+    // On Windows the refusal can come from the named pipe itself.
+    { key: 'permission_denied', pattern: /permission denied while trying to connect to the docker|open \/\/\.\/pipe\/\S+: Access is denied/i },
+    // On Windows a closed Docker Desktop is a named pipe that is not there.
+    { key: 'daemon_stopped', pattern: /cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker API|open \/\/\.\/pipe\/\S+: The system cannot find the file specified/i },
     { key: 'out_of_disk', pattern: /no space left on device/i },
     { key: 'pull_refused', pattern: /pull access denied|requested access to the resource is denied|unauthorized|manifest unknown|failed to resolve reference/i },
     { key: 'port_in_use', pattern: /port is already allocated|address already in use/i },
@@ -97,6 +100,35 @@ function classifyDockerFailure(err) {
     return { key: match.key, port: bind ? Number(bind[1]) : null };
 }
 
+// Version, OS type and operating system in one call. A daemon that is starting, or a
+// paused Docker Desktop, can hold the call open, so it has its own time limit.
+const DOCKER_INFO_ARGS = ['info', '--format', '{{.ServerVersion}}\t{{.OSType}}\t{{.OperatingSystem}}'];
+const DOCKER_INFO_TIMEOUT_MS = 30000;
+
+/**
+ * Ask Docker once whether it can take an install.
+ *
+ * state is 'ok', 'missing' (no docker command), 'denied' (the daemon refused this
+ * user), 'stopped' (no daemon to talk to), 'windows_containers', or 'not_answering'
+ * for every other failure: starting, paused, or silent until the time limit.
+ * Missing is decided by the spawn code, never by message text: a daemon error can
+ * say "no such file or directory" too.
+ *
+ * @param {object} docker - createDockerUtil()'s result
+ * @returns {Promise<{state: string, operatingSystem: string, error: Error|null}>}
+ */
+async function readDockerInfo(docker) {
+    try {
+        const { stdout } = await docker.docker(DOCKER_INFO_ARGS, { timeout: DOCKER_INFO_TIMEOUT_MS });
+        const [, osType = '', operatingSystem = ''] = String(stdout).trim().split('\t');
+        return { state: osType === 'windows' ? 'windows_containers' : 'ok', operatingSystem, error: null };
+    } catch (error) {
+        const states = { permission_denied: 'denied', daemon_stopped: 'stopped' };
+        const state = error?.code === 'ENOENT' ? 'missing' : states[classifyDockerFailure(error)?.key];
+        return { state: state || 'not_answering', operatingSystem: '', error };
+    }
+}
+
 /**
  * Docker utility — runs Docker CLI commands using execFile (no shell).
  * Security non-negotiable: NEVER use exec() or spawn({ shell: true }).
@@ -105,6 +137,8 @@ function classifyDockerFailure(err) {
  * @param {object} [options]
  * @param {function} [options.execFile] - Injected execFile (testing)
  * @param {object} [options.env] - Injected environment (testing); defaults to process.env
+ * @param {string} [options.platform] - Injected system (testing); see hostSystem.js
+ * @param {string} [options.homedir] - Injected home folder (testing)
  */
 function createDockerUtil(options = {}) {
     const _execFile = options.execFile || nodeExecFile;
@@ -119,12 +153,17 @@ function createDockerUtil(options = {}) {
      */
     function docker(args, execOptions = {}) {
         return new Promise((resolve, reject) => {
-            _execFile('docker', args, { timeout: 120000, ...execOptions }, (err, stdout, stderr) => {
+            const run = { timeout: 120000, ...execOptions };
+            // A caller's own env (composeUp's ports) is the one that gains the folders.
+            const env = dockerEnv(run.env || _env, options);
+            if (env) run.env = env;
+            _execFile('docker', args, run, (err, stdout, stderr) => {
                 if (err) {
                     const error = new Error(`docker ${args[0]} failed: ${err.message}`);
                     error.stdout = stdout;
                     error.stderr = stderr;
                     error.code = err.code;
+                    error.killed = err.killed === true;
                     return reject(error);
                 }
                 resolve({ stdout: stdout || '', stderr: stderr || '' });
@@ -295,4 +334,4 @@ function createDockerUtil(options = {}) {
     return { docker, composeUp, isContainerRunning, findContainer, containerHostPorts, containerProject, hasMuseToken, getDockerHost };
 }
 
-module.exports = { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure };
+module.exports = { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure, readDockerInfo };

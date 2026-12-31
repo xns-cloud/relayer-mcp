@@ -342,3 +342,60 @@ describe('dockerUtil.hasMuseToken', () => {
         expect(await rejectingUtil(stderr, { code }).hasMuseToken('xns-relayer')).toBeNull();
     });
 });
+
+describe('the environment docker runs in', () => {
+    const optionsOf = async (setup, run) => {
+        const execFile = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
+        await run(createDockerUtil({ execFile, ...setup }));
+        expect(execFile).toHaveBeenCalledTimes(1);
+        return execFile.mock.calls[0][2];
+    };
+    const COMPOSE = 'docker-compose.yml';
+
+    describe('on a Mac', () => {
+        const mac = { platform: 'darwin', homedir: '/Users/ana', env: { PATH: '/usr/bin:/bin', LANG: 'C' } };
+
+        test('PATH also has the folders Docker Desktop puts docker in', async () => {
+            const { env } = await optionsOf(mac, (docker) => docker.docker(['info']));
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/Users/ana/.docker/bin', LANG: 'C' });
+        });
+
+        test('compose up has them too, beside its ports', async () => {
+            const { env, cwd } = await optionsOf(mac, (docker) => docker.composeUp(COMPOSE, { cwd: '/x', env: { PATH: '/usr/bin:/bin', UI_PORT: '18888' } }));
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/Users/ana/.docker/bin', UI_PORT: '18888' });
+            expect(cwd).toBe('/x');
+        });
+    });
+
+    describe('on Windows', () => {
+        const folders = {
+            LOCALAPPDATA: 'C:\\Users\\ana\\AppData\\Local',
+            ProgramFiles: 'C:\\Program Files',
+        };
+        const windows = { platform: 'win32', homedir: 'C:\\Users\\ana', env: { Path: 'C:\\Windows\\system32', ...folders } };
+        const added = 'C:\\Windows\\system32;C:\\Users\\ana\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin;C:\\Program Files\\Docker\\Docker\\resources\\bin';
+
+        test('the key keeps its spelling and its value, and gains both Docker Desktop folders', async () => {
+            const { env } = await optionsOf(windows, (docker) => docker.docker(['info']));
+            expect(env).toEqual({ Path: added, ...folders });
+        });
+
+        test('compose up has them too, beside its ports', async () => {
+            const { env } = await optionsOf(windows, (docker) => docker.composeUp(COMPOSE, { env: { ...windows.env, UI_PORT: '18888' } }));
+            expect(env).toEqual({ Path: added, ...folders, UI_PORT: '18888' });
+        });
+    });
+
+    describe('on Linux', () => {
+        const linux = { platform: 'linux', homedir: '/home/ana', env: { PATH: '/usr/bin:/bin' } };
+
+        test('docker is started with its time limit and nothing else', async () => {
+            expect(await optionsOf(linux, (docker) => docker.docker(['info']))).toEqual({ timeout: 120000 });
+        });
+
+        test('compose up keeps the environment it is given', async () => {
+            const env = { PATH: '/usr/bin:/bin', UI_PORT: '18888' };
+            expect(await optionsOf(linux, (docker) => docker.composeUp(COMPOSE, { cwd: '/x', env }))).toEqual({ timeout: 300000, cwd: '/x', env });
+        });
+    });
+});
