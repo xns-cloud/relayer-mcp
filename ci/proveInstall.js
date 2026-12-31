@@ -121,22 +121,56 @@ async function prove({ realDocker, work, say }) {
     }
 }
 
-/** The whole install with the Docker of this machine. Its own words go in the report when it fails. */
-async function installForReal(client, { installDir, say }) {
+const DASHBOARD = 'http://127.0.0.1:8888/';
+const LOOK_EVERY = 10_000;
+const WAIT_MINUTES = 5;
+
+/**
+ * The whole install with the Docker of this machine. install_relayer is done when the
+ * containers are started; this goes on until the dashboard answers and every container
+ * runs. Docker's own words go in the report when it fails.
+ */
+async function installForReal(client, options) {
+    const {
+        installDir, say, fetch = globalThis.fetch, now = Date.now,
+        sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+        runDocker = (args) => spawnSync('docker', args, { cwd: installDir, encoding: 'utf8' }),
+    } = options;
     let result;
     for (let attempt = 0; attempt < 3; attempt++) {
         result = await client.callTool({ name: 'install_relayer', arguments: {} }, undefined, REQUEST_LIMIT);
         if (!result.isError || !textOf(result).includes('longer than five minutes')) break;
     }
     const docker = (...args) => {
-        const { stdout, stderr } = spawnSync('docker', args, { cwd: installDir, encoding: 'utf8' });
+        const { stdout, stderr } = runDocker(args);
         return `\n\`\`\`\n${stdout}${stderr}\`\`\`\n`;
     };
     if (result.isError) {
         const said = fs.existsSync(installDir) ? docker('compose', 'up', '-d') : '';
         throw new Error(`install_relayer failed with a real Docker:\n${textOf(result)}\n${said}`);
     }
-    say(`- install_relayer with a real Docker:\n${docker('ps', '--all')}`);
+
+    const dashboardAnswers = () => fetch(DASHBOARD, { signal: AbortSignal.timeout(LOOK_EVERY) }).then(({ status }) => status < 500, () => false);
+    // One line per container: its state, and how often it was started again. A container
+    // that keeps stopping runs for a moment each time, so its count has to stand still too.
+    const lookAtContainers = () => {
+        const ids = runDocker(['ps', '--all', '--quiet']).stdout.split('\n').filter(Boolean);
+        return runDocker(['inspect', '--format', '{{.State.Status}} {{.RestartCount}} {{.Name}}', ...ids]).stdout.trim();
+    };
+    const deadline = now() + WAIT_MINUTES * 60_000;
+    let before;
+    while (true) {
+        const containers = lookAtContainers();
+        const allRun = containers.split('\n').every((line) => line.startsWith('running '));
+        const answers = await dashboardAnswers();
+        if (allRun && answers && containers === before) break;
+        if (now() >= deadline) {
+            throw new Error(`After ${WAIT_MINUTES} minutes the dashboard ${answers ? 'answers' : 'does not answer'} at ${DASHBOARD}, and these are the containers:\n${docker('ps', '--all')}`);
+        }
+        before = containers;
+        await sleep(LOOK_EVERY);
+    }
+    say(`- install_relayer with a real Docker, the dashboard answers and every container runs:\n${docker('ps', '--all')}`);
 }
 
 async function main(args, { env = process.env } = {}) {
@@ -167,4 +201,4 @@ if (require.main === module) {
     main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }
 
-module.exports = { main, LINUX_ONLY };
+module.exports = { main, installForReal, LINUX_ONLY };
