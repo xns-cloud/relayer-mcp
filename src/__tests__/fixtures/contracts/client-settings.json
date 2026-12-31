@@ -1,0 +1,43 @@
+{
+  "block": {
+    "mcpServers": {
+      "relayer": {
+        "command": "npx",
+        "args": [
+          "@xns-cloud/relayer-mcp@latest"
+        ]
+      }
+    }
+  },
+  "blockText": "{\n  \"mcpServers\": {\n    \"relayer\": {\n      \"command\": \"npx\",\n      \"args\": [\"@xns-cloud/relayer-mcp@latest\"]\n    }\n  }\n}",
+  "sameOn": [
+    "macOS",
+    "Windows",
+    "Linux"
+  ],
+  "clients": {
+    "Claude Code": {
+      "byHand": "claude mcp add --scope user relayer -- npx @xns-cloud/relayer-mcp@latest"
+    },
+    "Claude Desktop": {
+      "blockGoesIn": "claude_desktop_config.json"
+    },
+    "Cursor": {
+      "goesIn": [
+        ".cursor/mcp.json in the project",
+        "~/.cursor/mcp.json for every project"
+      ]
+    },
+    "Devin Desktop (formerly Windsurf)": {
+      "goesIn": [
+        ".devin/mcp_config.json in the project",
+        "the Customize page, then MCPs, then open the config file"
+      ]
+    },
+    "Cline": {
+      "goesIn": [
+        "Choose MCP Servers, then Configure, then Configure MCP Servers"
+      ]
+    }
+  }
+}

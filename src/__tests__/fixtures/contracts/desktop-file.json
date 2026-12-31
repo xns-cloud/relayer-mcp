@@ -1,0 +1,13 @@
+{
+  "address": "https://github.com/xns-cloud/relayer-mcp/releases/latest/download/relayer-mcp.mcpb",
+  "host": "github.com",
+  "repo": "xns-cloud/relayer-mcp",
+  "file": "relayer-mcp.mcpb",
+  "alsoOnTheRelease": "relayer-mcp-vX.Y.Z.mcpb",
+  "sameBytes": true,
+  "release": {
+    "tag": "vX.Y.Z",
+    "prerelease": false,
+    "make_latest": "legacy"
+  }
+}

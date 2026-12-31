@@ -1,0 +1,20 @@
+{
+  "file": "hosted/server.json",
+  "body": {
+    "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+    "name": "tech.xns/cloud-storage",
+    "title": "XNS Cloud Storage",
+    "description": "XNS cloud storage in your chat: save a file with no account, compare plans, set up your own.",
+    "websiteUrl": "https://xns.tech/start",
+    "repository": {
+      "url": "https://github.com/xns-cloud/relayer-mcp",
+      "source": "github"
+    },
+    "remotes": [
+      {
+        "type": "streamable-http",
+        "url": "https://mcp.xns.tech/mcp"
+      }
+    ]
+  }
+}
