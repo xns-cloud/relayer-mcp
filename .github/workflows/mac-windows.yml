@@ -51,7 +51,7 @@ jobs:
         timeout-minutes: 30
         run: node ci/proveInstall.js --real-docker
       - name: Say how that went
-        if: matrix.machine == 'macos-15-intel' && !cancelled()
+        if: matrix.machine == 'macos-15-intel' && (success() || failure())
         env:
           COLIMA: ${{ steps.colima.outcome }}
           RELAYER: ${{ steps.relayer.outcome }}
