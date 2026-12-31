@@ -24,6 +24,9 @@ const pkg = readJson('package.json');
 const serverJson = readJson('server.json');
 const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
 
+// The registry entry of the connector XNS runs, which has no package of its own.
+const connectorEntry = require('./fixtures/contracts/connector-entry.json');
+
 // Frozen identity values — these are the registry-published strings. If a test
 // here fails, the fix is almost never "update the expectation".
 const IMMUTABLE_MCP_NAME = 'tech.xns/relayer';
@@ -55,7 +58,7 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
 
     // Several copies of the version exist. A release that bumps one and not the
     // others publishes a registry entry pointing at a tarball that doesn't exist.
-    test('version is identical in package.json, package-lock.json, server.json, packages[0] and manifest.json', () => {
+    test('version is identical in package.json, package-lock.json, server.json, packages[0], manifest.json and hosted/server.json', () => {
         const lock = readJson('package-lock.json');
 
         expect(lock.version).toBe(pkg.version);
@@ -63,6 +66,7 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
         expect(readJson('manifest.json').version).toBe(pkg.version);
         expect(serverJson.version).toBe(pkg.version);
         expect(serverJson.packages[0].version).toBe(pkg.version);
+        expect(readJson(connectorEntry.file).version).toBe(pkg.version);
         expect(pkg.version).toMatch(/^\d+\.\d+\.\d+/);
     });
 
@@ -83,6 +87,17 @@ describe('E-B1 identity contract: npm ↔ MCP registry', () => {
             ? 'github'
             : 'gitlab';
         expect(serverJson.repository.source).toBe(expectedSource);
+    });
+});
+
+describe('the registry entry of the connector XNS runs', () => {
+    test('names the address and no package, so the package keeps one entry of its own', () => {
+        const entry = readJson(connectorEntry.file);
+
+        expect(entry).toEqual({ ...connectorEntry.body, version: pkg.version });
+        expect(entry.description.length).toBeLessThanOrEqual(100); // the registry refuses a longer one
+        expect(entry).not.toHaveProperty('packages');
+        expect(entry.name).not.toBe(serverJson.name);
     });
 });
 

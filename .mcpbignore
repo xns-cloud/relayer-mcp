@@ -19,3 +19,5 @@ Dockerfile
 Dockerfile.hosted
 src/hosted/
 hosted/
+ci/
+scripts/

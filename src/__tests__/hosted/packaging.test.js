@@ -17,10 +17,10 @@ describe('hosted code stays out of the published packages', () => {
         }
     });
 
-    test('the MCPB bundle excludes src/hosted and the hosted Dockerfile', () => {
+    // The bundle is packed from the whole folder, so each folder it must not carry is listed.
+    test('the MCPB bundle excludes src/hosted, the hosted Dockerfile and the release and trial scripts', () => {
         const lines = read('.mcpbignore').split('\n').map((line) => line.trim());
-        expect(lines).toContain('src/hosted/');
-        expect(lines).toContain('Dockerfile.hosted');
+        expect(lines).toEqual(expect.arrayContaining(['src/hosted/', 'Dockerfile.hosted', 'hosted/', 'ci/', 'scripts/']));
     });
 
     test('no shipped file loads the hosted code', () => {
