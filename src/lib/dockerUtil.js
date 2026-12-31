@@ -76,7 +76,11 @@ const FAILURE_PATTERNS = [
     { key: 'daemon_stopped', pattern: /cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker API|open \/\/\.\/pipe\/\S+: The system cannot find the file specified/i },
     { key: 'out_of_disk', pattern: /no space left on device/i },
     { key: 'pull_refused', pattern: /pull access denied|requested access to the resource is denied|unauthorized|manifest unknown|failed to resolve reference/i },
+    // Compose makes the network before any container.
+    { key: 'network_taken', pattern: /pool overlaps with other one on this address space/i },
     { key: 'port_in_use', pattern: /port is already allocated|address already in use|only one usage of each socket address/i },
+    // A bind_address this machine doesn't have: Linux, macOS, Windows.
+    { key: 'address_missing', pattern: /can(?:not|'t) assign requested address|requested address is not valid in its context/i },
     // Docker Desktop puts this before the system's own reason, which on Windows can be a
     // port it has reserved, and is in the system's language.
     { key: 'port_refused', pattern: /ports are not available/i },
@@ -251,12 +255,12 @@ function createDockerUtil(options = {}) {
             const { stdout } = await docker([
                 'ps', '-a',
                 '--filter', `name=^${escaped}$`,
-                '--format', '{{.Names}}\t{{.Status}}\t{{.Image}}',
+                '--format', '{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}',
             ]);
             const line = stdout.trim().split('\n').filter(Boolean)[0];
             if (!line) return null;
-            const [foundName, status = '', image = ''] = line.split('\t');
-            return { name: foundName, status, image, running: status.toLowerCase().startsWith('up') };
+            const [foundName, status = '', image = '', folder = ''] = line.split('\t');
+            return { name: foundName, status, image, folder: folder.trim() || null, running: status.toLowerCase().startsWith('up') };
         } catch {
             return null;
         }

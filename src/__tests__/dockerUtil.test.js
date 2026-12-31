@@ -127,8 +127,16 @@ describe('dockerUtil.findContainer', () => {
             name: 'xns-relayer',
             status: 'Up 3 days',
             image: 'releases.xns.tech/xns-relayer:alpha-latest',
+            folder: null,
             running: true,
         });
+    });
+
+    test('a container Compose made → the folder of its compose file', async () => {
+        const { util, execFile } = utilWithPsOutput('xns-relayer\tUp 3 days\treleases.xns.tech/xns-relayer:latest\t/home/ana/my relay\n');
+
+        expect((await util.findContainer('xns-relayer')).folder).toBe('/home/ana/my relay');
+        expect(execFile.mock.calls[0][1].join(' ')).toContain('{{.Label "com.docker.compose.project.working_dir"}}');
     });
 
     test('stopped container → found with running: false', async () => {
@@ -199,6 +207,10 @@ describe('classifyDockerFailure', () => {
         ['port_in_use', `Error response from daemon: Ports are not available: ${WINDOWS_IN_USE}`],
         ['port_refused', `Error response from daemon: Ports are not available: ${WINDOWS_RESERVED}`],
         ['name_taken', NAME_TAKEN],
+        ['network_taken', 'failed to create network xns-relayer_default: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space'],
+        ['address_missing', 'Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint xns-relayer (bbe8e92dc831): failed to bind host port 10.9.9.9:8888/tcp: cannot assign requested address'],
+        ['address_missing', "Error response from daemon: Ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: can't assign requested address"],
+        ['address_missing', 'Error response from daemon: Ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: The requested address is not valid in its context.'],
     ])('stderr → %s', async (key, stderr) => {
         const err = await rejectionOf(rejectingUtil(stderr).composeUp('/opt/xns-relayer/docker-compose.yml'));
         expect(classifyDockerFailure(err)?.key).toBe(key);

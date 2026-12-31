@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const { createDockerUtil, redactEndpoint, classifyDockerFailure, dockerErrorLine, readDockerInfo } = require('../lib/dockerUtil');
-const { hostSystem, pathsOf, resolveInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
+const { hostSystem, pathsOf, resolveInstallDir, otherInstallDir, runsDockerDesktop, adviceFor } = require('../lib/hostSystem');
 const { validateHostAllowlist } = require('../lib/hostAllowlist');
 
 const BIND_ADDRESS_HELP = 'bind_address must be empty (all interfaces), an IPv4 address (e.g. "127.0.0.1"), or a bracketed IPv6 address (e.g. "[::1]") — the Compose ports host component is an IP address, not a hostname';
@@ -279,14 +279,18 @@ function withDockerDesktopMounts(composeText) {
         .join('\n');
 }
 
+// The subnet the release compose gives the Relayer's network.
+const RELAYER_SUBNET = '172.28.0.0/24';
+
 // Fixed sentences per classified Docker failure (dockerUtil FAILURE_PATTERNS).
 // They never quote Docker's text: that goes to the server log only.
-// The two port causes and name_taken are not here: their sentences depend on what
-// Docker named (portSentence, nameTakenSentence).
+// The two port causes, address_missing and name_taken are not here: their sentences depend
+// on what Docker named or the caller passed (portSentence, addressSentence, nameTakenSentence).
 const failureSentences = (advice) => ({
     permission_denied: advice.accessRefused.install,
     daemon_stopped: advice.dockerStopped.install,
     out_of_disk: advice.disk.whilePulling,
+    network_taken: `Docker already has a network on the addresses of the Relayer's own network (${RELAYER_SUBNET}). If you installed a Relayer before in another folder, run install_relayer again with that folder as install_path. If not, find that network with docker network ls and docker network inspect, remove it, then run install_relayer again.`,
     pull_refused: 'The Relayer images could not be pulled from releases.xns.tech. Check that this machine reaches https://releases.xns.tech and that no stale registry login is stored (docker logout releases.xns.tech), then run install_relayer again.',
 });
 
@@ -311,20 +315,26 @@ function portSentence({ key, port }, { ui_port, s3_port }, advice) {
     return `A port this install publishes ${state}. Free it or pass a different ui_port / s3_port, then ${retry}.${more}`;
 }
 
+function addressSentence(bindAddress) {
+    return `${bindAddress ? `bind_address ${bindAddress}` : 'The address the ports are opened on'} is not an address of this machine. Remove the leftover container with docker rm -f ${CONTAINER_NAME}, then run install_relayer again with an address this machine has, or without bind_address, which opens the ports on all of them.`;
+}
+
 // A container of that name is there already: from a Relayer in another folder, whose
-// Compose project has that folder's name, or from something else.
-function nameTakenSentence({ container }) {
-    return `A container named ${container} is already on this machine, and the Relayer needs that name. If it is from a Relayer you installed in another folder, pass that folder as install_path. If not, rename it (docker rename ${container} ${container}-old). Then run install_relayer again.`;
+// Compose project has that folder's name, or from something else. By then compose has made
+// this install's own network and maybe xns-relayer, which would stop the next try.
+function nameTakenSentence({ container }, composePath) {
+    return `A container named ${container} is already on this machine, and the Relayer needs that name. First take out what this try left: docker compose -f "${composePath}" down. Then, if ${container} is from a Relayer you installed in another folder, run install_relayer again with that folder as install_path. If not, rename it (docker rename ${container} ${container}-old) and run install_relayer again.`;
 }
 
 // The client-facing reason for a caught failure: this file's own message when
 // marked userSafe, a fixed cause sentence when Docker's stderr names one, else
 // the generic line.
-function failureReason(err, ports, advice) {
+function failureReason(err, { ports, bindAddress, composePath }, advice) {
     if (err.userSafe) return err.message;
     const cause = classifyDockerFailure(err);
     if (['port_in_use', 'port_refused'].includes(cause?.key)) return portSentence(cause, ports, advice);
-    if (cause?.key === 'name_taken') return nameTakenSentence(cause);
+    if (cause?.key === 'address_missing') return addressSentence(bindAddress);
+    if (cause?.key === 'name_taken') return nameTakenSentence(cause, composePath);
     if (cause) return failureSentences(advice)[cause.key];
     return 'See server log for detail.';
 }
@@ -456,6 +466,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
             },
         },
         async ({ install_path, ui_port, s3_port, compose_url, bind_address, ui_tls_enabled, s3_tls_enabled }) => {
+            let composePath;
             try {
                 const { execFile: nodeExecFile } = require('child_process');
                 const execFileFn = _execFile || nodeExecFile;
@@ -466,7 +477,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                     return errorResponse(`Relayer installation failed: ${composeCheck.reason === 'file-extension' ? composeFileRefusedMessage(advice) : composeHostRefusedMessage(composeCheck.host, advice)}`);
                 }
                 const installDir = resolveInstallDir(install_path, system);
-                const composePath = systemPath.join(installDir, 'docker-compose.yml');
+                composePath = systemPath.join(installDir, 'docker-compose.yml');
                 const envPath = systemPath.join(installDir, '.env');
 
                 // Gate first: before any lookup, mkdir, download or write. The
@@ -526,6 +537,8 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 // would make compose up fail with a confusing name conflict.
                 const existing = await docker.findContainer(CONTAINER_NAME);
                 if (existing) {
+                    const folder = install_path ? null : otherInstallDir(existing.folder, system);
+                    const again = folder ? `run install_relayer again with install_path ${folder}, the folder it is in now` : 'run install_relayer again';
                     return {
                         content: [{
                             type: 'text',
@@ -533,7 +546,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                                 success: false,
                                 error: `An existing '${CONTAINER_NAME}' container was found (status: ${existing.status}; image: ${existing.image}). install_relayer performs fresh installs only — it does not upgrade an existing deployment in place.`,
                                 existing_container: existing,
-                                remediation: `To replace it with this install: 1) stop the existing container: docker stop ${CONTAINER_NAME}; 2) remove it: docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 3) run install_relayer again. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
+                                remediation: `To replace it with this install: 1) stop the existing container: docker stop ${CONTAINER_NAME}; 2) remove it: docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 3) ${again}. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
                             }, null, 2),
                         }],
                         isError: true,
@@ -722,7 +735,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                 };
             } catch (err) {
                 console.error(`[install_relayer] ${err.message}${err.cause ? `: ${err.cause.message}` : ''}`);
-                return errorResponse(`Relayer installation failed: ${failureReason(err, { ui_port, s3_port }, advice)}`);
+                return errorResponse(`Relayer installation failed: ${failureReason(err, { ports: { ui_port, s3_port }, bindAddress: bind_address, composePath }, advice)}`);
             }
         },
     );

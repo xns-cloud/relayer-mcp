@@ -86,6 +86,21 @@ function resolveInstallDir(installPath, options) {
     return inHome.test(installPath) ? pathsOf(platform).join(homedir, installPath.slice(2)) : installPath;
 }
 
+/**
+ * The folder of the Relayer that is there, when an install with no folder named would go
+ * somewhere else. A Relayer is replaced in its own folder: its data is there, and its
+ * network, which it leaves behind, can't be there twice. A folder this system can't name,
+ * such as one in WSL seen from Windows, is no help.
+ *
+ * @param {string|null|undefined} folder - from findContainer
+ * @returns {string|null}
+ */
+function otherInstallDir(folder, options) {
+    const fullPath = hostSystem(options).platform === 'win32' ? /^(?:[a-z]:\\|\\\\)/i : /^\//;
+    if (!folder || !fullPath.test(folder)) return null;
+    return folder === defaultInstallDir(options) ? null : folder;
+}
+
 /** The key an environment uses for a name, whatever its case. Node keeps the first one in sort order on Windows. */
 function envKey(env, name) {
     return Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase()).sort()[0];
@@ -279,6 +294,7 @@ module.exports = {
     canWriteTo,
     defaultInstallDir,
     resolveInstallDir,
+    otherInstallDir,
     dockerEnv,
     runsDockerDesktop,
     adviceFor,

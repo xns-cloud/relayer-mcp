@@ -207,7 +207,66 @@ describe('install_relayer on each system', () => {
         test('a container of that name is there → names it, and the folder it may come from', async () => {
             const conflict = 'Error response from daemon: Conflict. The container name "/prometheus" is already in use by container "4c1e0f6b2a". You have to remove (or rename) that container to be able to reuse that name.';
 
-            expect(await answerTo('linux', conflict)).toBe('Relayer installation failed: A container named prometheus is already on this machine, and the Relayer needs that name. If it is from a Relayer you installed in another folder, pass that folder as install_path. If not, rename it (docker rename prometheus prometheus-old). Then run install_relayer again.');
+            expect(await answerTo('linux', conflict)).toBe('Relayer installation failed: A container named prometheus is already on this machine, and the Relayer needs that name. First take out what this try left: docker compose -f "/opt/xns-relayer/docker-compose.yml" down. Then, if prometheus is from a Relayer you installed in another folder, run install_relayer again with that folder as install_path. If not, rename it (docker rename prometheus prometheus-old) and run install_relayer again.');
+        });
+
+        test('another network has the Relayer\'s addresses → names them, and the folder of an earlier Relayer', async () => {
+            const { subnet } = yaml.load(RELEASE_COMPOSE).networks.default.ipam.config[0];
+            const overlap = 'failed to create network xns-relayer_default: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space';
+
+            expect(await answerTo('linux', overlap)).toBe(`Relayer installation failed: Docker already has a network on the addresses of the Relayer's own network (${subnet}). If you installed a Relayer before in another folder, run install_relayer again with that folder as install_path. If not, find that network with docker network ls and docker network inspect, remove it, then run install_relayer again.`);
+        });
+
+        test.each([
+            ['linux', 'failed to bind host port 10.9.9.9:8888/tcp: cannot assign requested address'],
+            ['darwin', "ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: can't assign requested address"],
+            ['win32', 'ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: The requested address is not valid in its context.'],
+        ])('%s, a bind_address this machine does not have → names it, not the port', async (system, words) => {
+            const { answer } = await install(system, {
+                args: { bind_address: '10.9.9.9' },
+                docker: { 'compose up': { error: { code: 1, killed: false }, stderr: `Error response from daemon: ${words}` } },
+            });
+
+            expect(answer.error).toBe('Relayer installation failed: bind_address 10.9.9.9 is not an address of this machine. Remove the leftover container with docker rm -f xns-relayer, then run install_relayer again with an address this machine has, or without bind_address, which opens the ports on all of them.');
+        });
+    });
+
+    // Its network stays when its container is removed, so an install in any other folder fails.
+    describe('a Relayer is there already → the steps to replace it name its folder', () => {
+        const stoppedIn = (folder) => ({ docker: { ps: { stdout: `xns-relayer\tExited (0) 2 hours ago\treleases.xns.tech/xns-relayer:latest\t${folder}\n` } } });
+        const inItsFolder = (folder) => `with install_path ${folder}, the folder it is in now`;
+        const stepsOf = async (system, folder, args = {}) => [
+            (await install(system, { ...stoppedIn(folder), args })).answer.remediation,
+            (await checkPrerequisites(system, stoppedIn(folder))).check('existing_install').remediation,
+        ];
+
+        test.each([
+            ['linux', '/home/ana/relay'],
+            ['darwin', '/Users/ana/relay'],
+            ['win32', 'D:\\relay'],
+        ])('%s, in %s', async (system, folder) => {
+            const [fromInstall, fromCheck] = await stepsOf(system, folder);
+
+            expect(fromInstall).toContain(`3) run install_relayer again ${inItsFolder(folder)}. To keep`);
+            expect(fromCheck).toContain(`then run install_relayer ${inItsFolder(folder)}. To keep`);
+        });
+
+        test.each([
+            ['linux', 'the default folder', '/opt/xns-relayer'],
+            ['win32', 'the default folder', 'C:\\Users\\ana\\xns-relayer'],
+            ['win32', 'a folder in WSL', '/home/ana/relay'],
+            ['linux', 'no folder, not made by Compose', ''],
+        ])('%s, in %s → no install_path in the steps', async (system, _label, folder) => {
+            for (const steps of await stepsOf(system, folder)) {
+                expect(steps).toContain('docker rm xns-relayer');
+                expect(steps).not.toContain('install_path');
+            }
+        });
+
+        test('the caller names a folder → it stands', async () => {
+            const [fromInstall] = await stepsOf('linux', '/home/ana/relay', { install_path: '/srv/xns-relayer' });
+
+            expect(fromInstall).toContain('3) run install_relayer again. To keep');
         });
     });
 

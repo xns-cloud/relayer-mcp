@@ -199,7 +199,7 @@ docker stop xns-relayer
 docker rm xns-relayer   # does NOT delete the data directory
 ```
 
-then run `install_relayer` again. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).
+then run `install_relayer` again. When that Relayer is in a folder other than the default one, pass its folder as `install_path`: its data and its Docker network are there, and an install in another folder stops on that network. Both tools name the folder. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).
 
 ## Remote Docker hosts
 
