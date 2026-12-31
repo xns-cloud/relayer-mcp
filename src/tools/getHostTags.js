@@ -8,7 +8,8 @@ const RELAYER_UI_BASE = 'http://localhost:8888';
 
 /**
  * Tool 8: get_host_tags
- * AC-17: translate plain English → CEL; operator never sees "expression".
+ * Translate plain English → CEL. Plain language first; the formula is shown
+ * when the operator asks for it.
  * Watch item 1: trigger OIDC re-auth on 401 — never silent failure.
  *
  * Consumes relayer-ui's HostIO proxy (server/api/v1/Proxy.js, wildcard route
@@ -33,7 +34,7 @@ module.exports = function registerGetHostTags(server, options = {}) {
         'get_host_tags',
         {
             title: 'Get host tags',
-            description: 'Get the available host tags for VPD (Virtual Private Datacenter) configuration, plus the currently applied VPD host selection. Translate tags into plain-language options for the operator — never show raw CEL expressions. Requires OIDC sign-in on first use (the user will be prompted to sign in via browser).',
+            description: 'Get the available host tags for VPD (Virtual Private Datacenter) configuration, plus the currently applied VPD host selection. Translate tags into plain-language options for the operator, and show the CEL expression whenever the operator asks for it. Requires OIDC sign-in on first use (the user will be prompted to sign in via browser).',
             inputSchema: {
                 /* no parameters */
             },
@@ -121,7 +122,7 @@ module.exports = function registerGetHostTags(server, options = {}) {
                             success: true,
                             tags,
                             current,
-                            message: 'Host tags retrieved. Present these as plain-language options to the operator (e.g., "US-based hosts", "European hosts"). Never show raw tag names or CEL expressions directly. "current" is the VPD selection applied right now (is_default true = all hosts). Use configure_vpd to change it.',
+                            message: 'Host tags retrieved. Present these as plain-language options to the operator (e.g., "US-based hosts", "European hosts"). If the operator asks for the formula or the tag names, show them exactly as configure_vpd takes them. "current" is the VPD selection applied right now (is_default true = all hosts). Use configure_vpd to change it.',
                         }, null, 2),
                     }],
                 };

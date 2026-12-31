@@ -5,6 +5,19 @@ function createIsolatedTokenState(initial = null) {
     return { get: () => state, set: (s) => { state = s; }, clear: () => { state = null; } };
 }
 
+/** GET /api/v1/config as relayer-ui answers it, cut to the two keys read here. */
+function configGet(dataMin, parityMin) {
+    return jest.fn().mockResolvedValue({
+        status: 200,
+        data: { current: { HostIO: { HOSTIO_DATA_NUM: dataMin, HOSTIO_PARITY_NUM: parityMin } } },
+    });
+}
+
+/** n host keys starting at `from`, so two lists can overlap by a known amount. */
+function hosts(n, from = 0) {
+    return Array.from({ length: n }, (_, i) => `pk${from + i}`);
+}
+
 describe('configure_vpd', () => {
     let server;
 
@@ -51,15 +64,15 @@ describe('configure_vpd', () => {
         expect(parsed.parity_expression).toBe('true');
     });
 
-    // AC-18: 400 too-few-hosts → re-ask naming 10/20 threshold
-    test('400 too-few-hosts → names 10/20 threshold', async () => {
+    // Two different settings, so a number typed into the tool fails one of them.
+    test.each([[80, 40, 120], [7, 3, 10]])('400 too-few-hosts → names the minimum the Relayer is set to (%i/%i)', async (dataMin, parityMin, total) => {
         registerWithOptions({
             httpClient: {
                 post: jest.fn().mockResolvedValue({
                     status: 400,
                     data: { message: 'too few hosts match the expression' },
                 }),
-                get: jest.fn(),
+                get: configGet(dataMin, parityMin),
             },
         });
 
@@ -73,10 +86,46 @@ describe('configure_vpd', () => {
 
         expect(parsed.success).toBe(false);
         expect(parsed.too_few_hosts).toBe(true);
-        expect(parsed.min_data_hosts).toBe(10);
-        expect(parsed.min_parity_hosts).toBe(20);
-        expect(parsed.message).toContain('10 data hosts');
-        expect(parsed.message).toContain('20 parity hosts');
+        expect(parsed.min_data_hosts).toBe(dataMin);
+        expect(parsed.min_parity_hosts).toBe(parityMin);
+        expect(parsed.min_different_hosts).toBe(total);
+        expect(parsed.message).toContain(`${dataMin} data hosts`);
+        expect(parsed.message).toContain(`${parityMin} parity hosts`);
+        expect(parsed.message).toContain(`${total} different hosts`);
+    });
+
+    // No number is better than a wrong one.
+    test.each([
+        ['settings refused', jest.fn().mockResolvedValue({ status: 403, data: {} })],
+        ['settings without the two keys', jest.fn().mockResolvedValue({ status: 200, data: { current: { HostIO: {} } } })],
+        ['a value that is not a count', jest.fn().mockResolvedValue({ status: 200, data: { current: { HostIO: { HOSTIO_DATA_NUM: '', HOSTIO_PARITY_NUM: 40 } } } })],
+        ['settings request fails', jest.fn().mockRejectedValue(new Error('socket hang up'))],
+    ])('too few hosts, %s → says the minimum could not be read, gives no number', async (_name, get) => {
+        registerWithOptions({
+            httpClient: {
+                post: jest.fn().mockResolvedValue({ status: 400, data: 'not enough hosts' }),
+                get,
+            },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'false', parity_expression: 'false' });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.too_few_hosts).toBe(true);
+        expect(parsed.message).toContain('could not be read');
+        expect(parsed.message).not.toMatch(/\d/);
+        expect(parsed).not.toHaveProperty('min_data_hosts');
+        expect(parsed).not.toHaveProperty('min_parity_hosts');
+        expect(parsed).not.toHaveProperty('min_different_hosts');
+    });
+
+    test('the description names no minimum of its own', () => {
+        registerWithOptions({ httpClient: { post: jest.fn(), get: jest.fn() } });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        expect(readRegistration(server).config.description).not.toMatch(/\d/);
     });
 
     // TP-25: invalid CEL → error
@@ -190,9 +239,9 @@ describe('configure_vpd', () => {
             httpClient: {
                 post: jest.fn().mockResolvedValue({
                     status: 200,
-                    data: { success: false, state: 'Request failed with status code 500' },
+                    data: { success: false, state: 'upstream rejected the request' },
                 }),
-                get: jest.fn(),
+                get: configGet(80, 40),
             },
         });
 
@@ -203,7 +252,8 @@ describe('configure_vpd', () => {
 
         expect(parsed.success).toBe(false);
         expect(result.isError).toBe(true);
-        expect(parsed.message).toContain('10 data');
+        expect(parsed.message).toContain('80 data hosts and 40 parity hosts, 120 different hosts');
+        expect(parsed.min_different_hosts).toBe(120);
     });
 
     // dry_run on a Relayer with the evaluate endpoint → counts, nothing applied
@@ -237,6 +287,68 @@ describe('configure_vpd', () => {
         expect(parsed.matched_parity_hosts).toBe(2);
         // Counts only — matched pubkey arrays must not flood the context.
         expect(result.content[0].text).not.toContain('pk1');
+    });
+
+    test.each([
+        ['30 hosts for both', hosts(30), hosts(30), 30, false],
+        ['the same 119 hosts for both', hosts(119), hosts(119), 119, false],
+        ['the same 120 hosts for both', hosts(120), hosts(120), 120, true],
+        ['80 and 40 with no host in common', hosts(80), hosts(40, 80), 120, true],
+        ['80 and 40 sharing one host', hosts(80), hosts(40, 79), 119, false],
+        ['79 data hosts, plenty of parity hosts', hosts(79), hosts(200), 200, false],
+        ['39 parity hosts, plenty of data hosts', hosts(200), hosts(39), 200, false],
+    ])('dry_run with %s → counts different hosts and says whether it is enough', async (_name, dataHosts, parityHosts, different, enough) => {
+        const get = configGet(80, 40);
+        registerWithOptions({
+            httpClient: {
+                post: jest.fn().mockResolvedValue({
+                    status: 200,
+                    data: {
+                        data: { matched: dataHosts, count: dataHosts.length },
+                        parity: { matched: parityHosts, count: parityHosts.length },
+                    },
+                }),
+                get,
+            },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'a', parity_expression: 'b', dry_run: true });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(get).toHaveBeenCalledWith(
+            expect.stringMatching(/\/api\/v1\/config$/),
+            { headers: { keycloaktoken: 'valid-token' } },
+        );
+        expect(parsed.success).toBe(true);
+        expect(parsed.matched_different_hosts).toBe(different);
+        expect(parsed.min_different_hosts).toBe(120);
+        expect(parsed.meets_minimum).toBe(enough);
+        expect(parsed.message).toContain('nothing was applied');
+        expect(parsed.message).toContain(enough ? 'This selection meets it' : 'does not meet it');
+    });
+
+    test('dry_run when the minimum cannot be read → counts still given, enough is not claimed', async () => {
+        registerWithOptions({
+            httpClient: {
+                post: jest.fn().mockResolvedValue({
+                    status: 200,
+                    data: { data: { matched: hosts(300), count: 300 }, parity: { matched: hosts(300), count: 300 } },
+                }),
+                get: jest.fn().mockResolvedValue({ status: 500, data: {} }),
+            },
+        });
+
+        const { readRegistration } = require('./helpers/mockRegistration');
+        const handler = readRegistration(server).handler;
+        const result = await handler({ data_expression: 'true', parity_expression: 'true', dry_run: true });
+        const parsed = JSON.parse(result.content[0].text);
+
+        expect(parsed.success).toBe(true);
+        expect(parsed.matched_different_hosts).toBe(300);
+        expect(parsed.meets_minimum).toBeNull();
+        expect(parsed.message).toContain('is not known');
     });
 
     // dry_run against a pre-evaluate Relayer: proxy wraps HOSTIO 404 as

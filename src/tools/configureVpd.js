@@ -4,12 +4,44 @@ const { z } = require('zod');
 const { createHttpClient } = require('../lib/httpClient');
 const { createTokenManager } = require('../lib/ensureToken');
 const { proxyFailure } = require('../lib/proxyError');
+const { readProviderMinimum, describeMinimum, minimumFields } = require('../lib/providerMinimum');
 
 const RELAYER_UI_BASE = 'http://localhost:8888';
 
 /**
+ * Hosts matched by either expression, each counted once. One host can match
+ * both, and a file's data and parity pieces each need a host of their own.
+ */
+function countDifferentHosts(evaluated) {
+    const dataKeys = evaluated?.data?.matched;
+    const parityKeys = evaluated?.parity?.matched;
+    if (!Array.isArray(dataKeys) || !Array.isArray(parityKeys)) return null;
+    return new Set([...dataKeys, ...parityKeys]).size;
+}
+
+/** true or false when the counts settle it, null when one of them is missing. */
+function checkMinimum(minimum, dataCount, parityCount, differentCount) {
+    if (!minimum || dataCount === null || parityCount === null) return null;
+    if (dataCount < minimum.data || parityCount < minimum.parity) return false;
+    if (differentCount === null) return null;
+    return differentCount >= minimum.total;
+}
+
+function previewMessage(minimum, meetsMinimum) {
+    const opening = `Preview only — nothing was applied. For a VPD selection, ${describeMinimum(minimum)}.`;
+    if (meetsMinimum === true) {
+        return `${opening} This selection meets it. Re-run without dry_run to apply this selection.`;
+    }
+    if (meetsMinimum === false) {
+        return `${opening} This selection does not meet it, so do not apply it: broaden the criteria and preview again.`;
+    }
+    return `${opening} Whether this selection meets it is not known, so tell the operator that before applying it.`;
+}
+
+/**
  * Tool 9: configure_vpd
- * AC-18: too-few-hosts 400 → plain re-ask naming 10/20 threshold.
+ * Too few hosts → plain re-ask naming the minimum read from the Relayer
+ * (lib/providerMinimum.js). Never write the number in this file.
  * AC-19: "use defaults" → configure_vpd("true","true") no further ask.
  * Watch item 1: trigger OIDC re-auth on 401 — never silent failure.
  *
@@ -44,7 +76,7 @@ module.exports = function registerConfigureVpd(server, options = {}) {
         'configure_vpd',
         {
             title: 'Configure host selection (VPD)',
-            description: 'Configure VPD (Virtual Private Datacenter) host selection for the Relayer, or preview it with dry_run. Use defaults ("true" for both expressions) or a CEL expression filtering hosts by tags. The Relayer requires a minimum of 10 data hosts and 20 parity hosts — if too few match, broaden the criteria. Requires OIDC sign-in (same session as get_host_tags).',
+            description: 'Configure VPD (Virtual Private Datacenter) host selection for the Relayer, or preview it with dry_run. Use defaults ("true" for both expressions) or a CEL expression filtering hosts by tags. Preview first: the answer gives the matched counts, the minimum this Relayer is set to, and whether the selection meets it. If it does not, broaden the criteria. Requires OIDC sign-in (same session as get_host_tags).',
             inputSchema: {
                 data_expression: z.string().describe('CEL expression for data host selection. Use "true" for default (all hosts).'),
                 parity_expression: z.string().describe('CEL expression for parity host selection. Use "true" for default (all hosts).'),
@@ -117,33 +149,35 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                             }],
                         };
                     }
+                    const minimum = await readProviderMinimum(http, relayerUiBase, token);
                     return {
                         content: [{
                             type: 'text',
                             text: JSON.stringify({
                                 success: false,
-                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts — the Relayer requires at least 10 data and 20 parity hosts. Broaden the criteria or use defaults ("true" for both expressions).`,
+                                message: `HostIO rejected the request (${proxyErr}). Common causes: invalid CEL syntax, or too few matching hosts: ${describeMinimum(minimum)}. Broaden the criteria or use defaults ("true" for both expressions).`,
+                                ...minimumFields(minimum),
                             }, null, 2),
                         }],
                         isError: true,
                     };
                 }
 
-                // AC-18: 400 with too-few-hosts → plain re-ask naming 10/20 threshold
+                // 400 with too-few-hosts → plain re-ask naming the Relayer's minimum
                 if (status === 400) {
                     const msg = typeof data === 'string' ? data : (data.message || data.error || JSON.stringify(data));
                     const isTooFew = /too.few|not enough|insufficient/i.test(msg);
 
                     if (isTooFew) {
+                        const minimum = await readProviderMinimum(http, relayerUiBase, token);
                         return {
                             content: [{
                                 type: 'text',
                                 text: JSON.stringify({
                                     success: false,
-                                    message: `Not enough hosts match your filter. The Relayer requires at least 10 data hosts and 20 parity hosts. Your current expression matched too few hosts. Try broadening your criteria or use defaults ("true" for both expressions).`,
+                                    message: `Not enough hosts match your filter: ${describeMinimum(minimum)}. Try broadening your criteria or use defaults ("true" for both expressions).`,
                                     too_few_hosts: true,
-                                    min_data_hosts: 10,
-                                    min_parity_hosts: 20,
+                                    ...minimumFields(minimum),
                                 }, null, 2),
                             }],
                         };
@@ -178,17 +212,25 @@ module.exports = function registerConfigureVpd(server, options = {}) {
                 if (dry_run) {
                     // EvaluateResponse: {data:{matched,count}, parity:{matched,count}}.
                     // Counts only — matched key arrays can be hundreds of pubkeys.
+                    const minimum = await readProviderMinimum(http, relayerUiBase, token);
+                    const dataCount = data?.data?.count ?? null;
+                    const parityCount = data?.parity?.count ?? null;
+                    const differentCount = countDifferentHosts(data);
+                    const meetsMinimum = checkMinimum(minimum, dataCount, parityCount, differentCount);
                     return {
                         content: [{
                             type: 'text',
                             text: JSON.stringify({
                                 success: true,
                                 preview: true,
-                                matched_data_hosts: data?.data?.count ?? null,
-                                matched_parity_hosts: data?.parity?.count ?? null,
+                                matched_data_hosts: dataCount,
+                                matched_parity_hosts: parityCount,
+                                matched_different_hosts: differentCount,
+                                ...minimumFields(minimum),
+                                meets_minimum: meetsMinimum,
                                 data_expression,
                                 parity_expression,
-                                message: 'Preview only — nothing was applied. Applying will be rejected if the matched counts fall below the Relayer\'s minimums. Re-run without dry_run to apply this selection.',
+                                message: previewMessage(minimum, meetsMinimum),
                             }, null, 2),
                         }],
                     };
