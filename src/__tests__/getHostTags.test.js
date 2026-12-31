@@ -114,6 +114,8 @@ describe('get_host_tags', () => {
         expect(parsed.success).toBe(true);
         expect(parsed.tags).toEqual(['us-east', 'eu-west', 'asia']);
         expect(parsed.message).toContain('plain-language');
+        expect(parsed.message).toContain('If the operator asks for the formula');
+        expect(parsed.message).not.toMatch(/never show/i);
     });
 
     // Double 401 → auth failed after re-auth
@@ -154,6 +156,8 @@ describe('get_host_tags', () => {
         const { description } = readRegistration(server);
         expect(description).toContain('CEL');
         expect(description).toContain('plain-language');
+        expect(description).toContain('show the CEL expression whenever the operator asks');
+        expect(description).not.toMatch(/never show/i);
     });
 
     // Path contract: proxy prepends /v1/hostio/ — the <=0.5.2 URL carried the
