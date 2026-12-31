@@ -195,7 +195,8 @@ Both must be `https://` unless the host is `localhost`, a loopback address, a pr
 To replace an existing deployment:
 
 ```bash
-docker rm -f xns-relayer   # does NOT delete the data directory
+docker stop xns-relayer
+docker rm xns-relayer   # does NOT delete the data directory
 ```
 
 then run `install_relayer` again. To keep the existing deployment, skip `install_relayer` and continue onboarding against it (`check_relayer_health` onwards).

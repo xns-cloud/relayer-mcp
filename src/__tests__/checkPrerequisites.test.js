@@ -1066,6 +1066,8 @@ describe('check_prerequisites', () => {
 
                 expect(check(parsed, 'port_8888').passed).toBe(false);
                 expect(check(parsed, 'port_9000').passed).toBe(true);
+                // A clean stop first: rm -f kills a Relayer that may be writing.
+                expect(check(parsed, 'existing_install').remediation).toContain('docker stop xns-relayer, then docker rm xns-relayer');
             });
 
             // CONTRACT-1: the release compose publishes 9443 as well.

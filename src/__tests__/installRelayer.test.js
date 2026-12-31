@@ -731,7 +731,9 @@ describe('install_relayer', () => {
         expect(parsed.success).toBe(false);
         expect(parsed.error).toContain('fresh installs only');
         expect(parsed.error).toContain('alpha-latest');
-        expect(parsed.remediation).toContain('docker rm -f xns-relayer');
+        // A clean stop first: rm -f kills a Relayer that may be writing.
+        expect(parsed.remediation).toMatch(/docker stop xns-relayer;.*docker rm xns-relayer /);
+        expect(parsed.remediation).not.toContain('rm -f');
         // Nothing was installed or started.
         expect(composeUp).not.toHaveBeenCalled();
         expect(fs.writeFile).not.toHaveBeenCalled();

@@ -250,7 +250,7 @@ module.exports = function registerCheckPrerequisites(server, options = {}) {
             passed: true,
             warning: true,
             detail,
-            remediation: 'install_relayer performs fresh installs only. To replace the existing deployment: docker rm -f xns-relayer (data directory is preserved), then install. To keep it, skip install_relayer and continue onboarding against the existing deployment.',
+            remediation: 'install_relayer performs fresh installs only. To replace the existing deployment: docker stop xns-relayer, then docker rm xns-relayer (data directory is preserved), then install. To keep it, skip install_relayer and continue onboarding against the existing deployment.',
         };
     }
 

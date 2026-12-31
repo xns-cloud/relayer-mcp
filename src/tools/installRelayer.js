@@ -512,7 +512,7 @@ module.exports = function registerInstallRelayer(server, options = {}) {
                                 success: false,
                                 error: `An existing '${CONTAINER_NAME}' container was found (status: ${existing.status}; image: ${existing.image}). install_relayer performs fresh installs only — it does not upgrade an existing deployment in place.`,
                                 existing_container: existing,
-                                remediation: `To replace it with this install: 1) stop and remove the existing container — docker rm -f ${CONTAINER_NAME} (this does NOT delete its data directory); 2) run install_relayer again. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
+                                remediation: `To replace it with this install: 1) stop the existing container: docker stop ${CONTAINER_NAME}; 2) remove it: docker rm ${CONTAINER_NAME} (this does NOT delete its data directory); 3) run install_relayer again. To keep the existing deployment instead, skip install_relayer and continue with check_relayer_health against it.`,
                             }, null, 2),
                         }],
                         isError: true,
