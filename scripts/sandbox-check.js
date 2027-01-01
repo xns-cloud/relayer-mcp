@@ -47,13 +47,14 @@ const reads = (file) => ({
 });
 
 // What a person does, in order. `expected` holds the fields the answer must have, `notice` words
-// its notice must hold; a step with a notice is one the tool must turn down.
+// its notice must hold, and `refused` marks a step the tool must turn down. A step with no `notice`
+// must get none.
 const STEPS = [
-    { title: 'save text', ...saves(TEXT) },
+    { title: 'save text', ...saves(TEXT), notice: 'in a new sandbox' },
     { title: 'save JSON', ...saves(JSON_FILE) },
     { title: 'save base64', ...saves(PICTURE) },
-    { title: 'name taken', tool: 'demo_put_object', args: { name: TEXT.name, content: 'another text' }, expected: { saved: false, name: TEXT.name }, notice: 'already has a file with that name' },
-    { title: 'too large', tool: 'demo_put_object', args: { name: 'large.txt', content: 'a'.repeat(FILE_LIMIT_BYTES + 1) }, expected: { saved: false, name: 'large.txt' }, notice: 'too large' },
+    { title: 'name taken', tool: 'demo_put_object', args: { name: TEXT.name, content: 'another text' }, expected: { saved: false, name: TEXT.name }, refused: true, notice: 'already has a file with that name' },
+    { title: 'too large', tool: 'demo_put_object', args: { name: 'large.txt', content: 'a'.repeat(FILE_LIMIT_BYTES + 1) }, expected: { saved: false, name: 'large.txt' }, refused: true, notice: 'too large' },
     {
         title: 'list',
         tool: 'demo_list_objects',
@@ -82,8 +83,8 @@ function readOptions() {
 }
 
 /** What is wrong with a step's answer, or null. */
-function problemWith({ expected, notice }, result, answer, sandboxId) {
-    if (Boolean(result.isError) !== Boolean(notice)) return notice ? 'it was not turned down' : 'the tool reported a failure';
+function problemWith({ expected, refused = false, notice }, result, answer, sandboxId) {
+    if (Boolean(result.isError) !== refused) return refused ? 'it was not turned down' : 'the tool reported a failure';
     for (const [field, value] of Object.entries(expected)) {
         if (!isDeepStrictEqual(answer[field], value)) return `"${field}" is not as expected`;
     }

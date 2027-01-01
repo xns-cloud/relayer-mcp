@@ -32,11 +32,13 @@ const NOTICES = Object.freeze({
     bad_name: 'Use a plain file name or path, such as notes/plan.md.',
     bad_content: 'That content is not valid base64. Send it again, or send it as text.',
     bad_content_type: 'Use a content type such as text/plain or image/png.',
-    name_taken: 'This sandbox already has a file with that name, and it was left as it is. Choose another name.',
+    name_taken: 'This sandbox already has a file with that name, and it was left as it is. If you just sent this file and got no answer, it is probably saved: read it to check. Otherwise use another name.',
     sandbox_full: 'This sandbox is full: it holds 8 MB in all. Save a smaller file.',
     all_in_use: 'All the sandboxes are in use right now. Try again in a few minutes.',
     cannot_open: 'XNS can\'t open a sandbox right now. Try again later.',
     unreachable: 'The sandbox server is not answering right now. Try again in a few minutes.',
+    may_be_saved: 'The sandbox server did not answer, so this file may or may not be saved. List the files in a few minutes to see.',
+    new_sandbox: 'This file is in a new sandbox. Pass its sandbox_id with every later call: a save without it opens another sandbox.',
 });
 
 const DEFAULT_TYPE = Object.freeze({ text: 'text/plain', base64: 'application/octet-stream' });
@@ -93,14 +95,18 @@ const sandboxIdSchema = z.string().optional().describe('The sandbox_id of the ne
  */
 module.exports = function registerDemoObjects(server, { demoStorage, logFailure = () => {} }) {
     /**
-     * Registers one tool. `failed` gives the tool's own fields in a failure. `run` gets the arguments,
-     * the sandbox id (null when there is none) and `fail`, and returns the answer.
+     * Registers one tool. `failed` gives the tool's own fields in a failure. `unanswered` is the
+     * situation to report when a call with a sandbox id got no answer. `run` gets the arguments, the
+     * sandbox id (null when there is none) and `fail`, and returns the answer.
      */
-    function register(name, { title, description, inputSchema, annotations, failed, run }) {
+    function register(name, { title, description, inputSchema, annotations, failed, unanswered = 'unreachable', run }) {
         server.registerTool(name, { title, description, inputSchema, annotations: { ...annotations, title } }, async (args) => {
             const sandboxId = args.sandbox_id?.trim() || null;
             const sentId = sandboxId && sandboxId.slice(0, MAX_ID_SHOWN);
-            const fail = (situation, { id = sentId, lost = null } = {}) => answer(failed(args), id, withNews(lost, NOTICES[situation]), true);
+            const fail = (reason, { id = sentId, lost = null } = {}) => {
+                const situation = reason === 'unreachable' && sandboxId ? unanswered : reason;
+                return answer(failed(args, situation), id, withNews(lost, NOTICES[situation]), true);
+            };
             try {
                 return await run(args, { sandboxId, fail });
             } catch (err) {
@@ -120,7 +126,7 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
 
     register('demo_put_object', {
         title: 'Try it: save a file',
-        description: 'Save a file to XNS storage right here, with no account, in a private sandbox that is deleted when it ends. Up to 256 KB a file. Leave sandbox_id out for the first file; the answer gives one to pass on with every later call. It never replaces a file. Use it when someone wants to try or see the storage.',
+        description: 'Save a file right here, with no account, in a private XNS sandbox that is deleted when it ends. Up to 256 KB a file. Save the first file on its own, without sandbox_id, and wait for the answer: it gives the sandbox_id to pass with every later call. It never replaces a file. Use it when someone wants to try XNS.',
         inputSchema: {
             name: nameSchema,
             content: z.string().describe('What to save: text, or base64 when encoding is base64.'),
@@ -129,7 +135,10 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
             sandbox_id: sandboxIdSchema,
         },
         annotations: SANDBOX_WRITE,
-        failed: ({ name }) => ({ saved: false, name: name.slice(0, MAX_NAME_SHOWN) }),
+        // null when nobody knows. A save without a sandbox id that got no answer is not saved: the
+        // demo server drops a sandbox whose id reached nobody.
+        failed: ({ name }, situation) => ({ saved: situation === 'may_be_saved' ? null : false, name: name.slice(0, MAX_NAME_SHOWN) }),
+        unanswered: 'may_be_saved',
         async run({ name, content, encoding, content_type: givenType }, { sandboxId, fail }) {
             if (!isUsableName(name)) return fail('bad_name');
             const contentType = givenType || DEFAULT_TYPE[encoding];
@@ -140,7 +149,8 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
             const reply = await demoStorage.save({ name, bytes, contentType, sandboxId });
             if (reply.situation !== 'done') return failedReply(reply, fail);
             const fields = { saved: true, name: reply.name, size: reply.size, content_type: reply.contentType };
-            return answer(fields, reply.sandboxId, reply.lost && withNews(reply.lost, SAVED_IN_NEW_ONE));
+            if (reply.lost) return answer(fields, reply.sandboxId, withNews(reply.lost, SAVED_IN_NEW_ONE));
+            return answer(fields, reply.sandboxId, sandboxId === null ? NOTICES.new_sandbox : null);
         },
     });
 

@@ -28,17 +28,20 @@ function readRequest(req) {
 
 /**
  * A stand-in for the demo server's chat path, on a loopback port, so the connector's real fetch
- * runs. It keeps every request. `answer` turns a request into { status, body, headers }; a body that
- * is not a string is sent as JSON.
+ * runs. It keeps every request. `answer` turns a request into { status, body, headers, stop }; a body
+ * that is not a string is sent as JSON. With `stop`, half of the body is sent, and then the connection
+ * is cut (`cut`) or nothing more comes (`stall`).
  */
 async function startFakeDemoServer(answer) {
     const requests = [];
     const server = http.createServer(async (req, res) => {
         const request = await readRequest(req);
         requests.push(request);
-        const { status, body, headers = wire.responseHeaders.always } = answer(request);
+        const { status, body, headers = wire.responseHeaders.always, stop } = answer(request);
         res.writeHead(status, headers);
-        res.end(typeof body === 'string' ? body : JSON.stringify(body));
+        const text = typeof body === 'string' ? body : JSON.stringify(body);
+        if (!stop) return res.end(text);
+        return res.write(text.slice(0, text.length / 2), () => { if (stop === 'cut') req.socket.destroy(); });
     });
     await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     return {
@@ -75,6 +78,7 @@ function createKeepingAnswers() {
         const files = sandboxes.get(id);
         const known = { sandbox_id: id, replaced: unknown, ...(unknown ? { unknown_id: true } : {}) };
         if (method === 'PUT') {
+            if (files.has(name)) return { ...wire.exchanges.saveNameTaken.response, body: { ...shapes.saveNameTaken, ...known } };
             files.set(name, { body, contentType });
             return { status: 200, body: { ...shapes.firstSave, name, size: body.length, content_type: contentType, ...known } };
         }

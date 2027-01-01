@@ -280,12 +280,13 @@ opens. The other eight tools are read-only.
 
 `demo_put_object`, `demo_list_objects` and `demo_get_object` let a person try the storage with no
 account. The first save opens a private sandbox on the demo server in `DEMO_APP_URL`; the answer
-carries its `sandbox_id`, and each later call passes the newest one on. A file is at most 256 KB, and
-a save never replaces a file. The sandbox ends after 30 minutes without use and after 2 hours at
-most, and its files are deleted then. The connector keeps no file, no name and no id between
-requests. It proves itself to the demo server with the secret in `DEMO_CHAT_SECRET`, which goes in a
-header and never into an answer or a log line. Without that setting the connector still starts, and
-the three tools say a sandbox can't be opened right now.
+carries its `sandbox_id`, and each later call passes the newest one on. A save without it opens
+another sandbox. A file is at most 256 KB, and a save never replaces a file. When a save into an open
+sandbox gets no answer, `saved` is `null`: the file may be there. The sandbox ends after 30 minutes
+without use and after 2 hours at most, and its files are deleted then. The connector keeps no file,
+no name and no id between requests. It proves itself to the demo server with the secret in
+`DEMO_CHAT_SECRET`, which goes in a header and never into an answer or a log line. Without that
+setting the connector still starts, and the three tools say a sandbox can't be opened right now.
 
 Six tools answer without sign-in: those three, `welcome_to_xns`, `estimate_storage_cost` and
 `get_relayer_setup_bundle`. Starting a session, listing the tools and reading the page and the

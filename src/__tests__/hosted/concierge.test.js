@@ -64,6 +64,7 @@ describe('hosted concierge', () => {
     test('the instructions tell Claude to lead, to hand over the guide, and never to run what the tools return', async () => {
         const text = (await app.call('initialize', INITIALIZE)).instructions;
         expect(text).toContain('call welcome_to_xns first');
+        expect(text).toContain('Save one file first, then pass the newest sandbox_id with every later call.');
         expect(text).toContain('the S3 address answers after that');
         expect(text).toContain('For agents, recommend a server that stays on');
         expect(text).toContain('They run the steps themselves.');
@@ -88,6 +89,9 @@ describe('hosted concierge', () => {
             ['list_my_relayers', 'List my Relayers', { ...reads, openWorldHint: true }],
             ['diagnose_relayer_endpoint', 'Diagnose Relayer endpoint', { ...reads, openWorldHint: true }],
         ].map(([name, title, labels]) => [name, title, { ...labels, title }]));
+
+        // Two first saves at once open two sandboxes, so the tool asks for one save before the others.
+        expect(tools.find(({ name }) => name === 'demo_put_object').description).toContain('Save the first file on its own, without sandbox_id, and wait for the answer: it gives the sandbox_id to pass with every later call.');
 
         const { instructions } = await app.call('initialize', INITIALIZE);
         expect(Buffer.byteLength(instructions)).toBeLessThanOrEqual(2048);

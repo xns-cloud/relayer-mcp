@@ -17,6 +17,9 @@ const TOO_LARGE = 'That file is too large to try here. The limit is 256 KB a fil
 const ALL_IN_USE = 'All the sandboxes are in use right now. Try again in a few minutes.';
 const CANNOT_OPEN = 'XNS can\'t open a sandbox right now. Try again later.';
 const UNREACHABLE = 'The sandbox server is not answering right now. Try again in a few minutes.';
+const MAY_BE_SAVED = 'The sandbox server did not answer, so this file may or may not be saved. List the files in a few minutes to see.';
+const NEW_SANDBOX = 'This file is in a new sandbox. Pass its sandbox_id with every later call: a save without it opens another sandbox.';
+const NAME_TAKEN = 'This sandbox already has a file with that name, and it was left as it is. If you just sent this file and got no answer, it is probably saved: read it to check. Otherwise use another name.';
 const MAX_BYTES = 262144;
 const MAX_ANSWER = 140000;
 const NO_CALLS_TO_VERIFY = { verifyAccessToken: async () => { throw new Error('no token is sent in these tests'); } };
@@ -70,7 +73,7 @@ describe('the sandbox tools', () => {
 
         expect(await call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' })).toEqual({
             isError: false,
-            answer: { saved: true, name: 'notes/plan.md', size: 7, content_type: 'text/plain', sandbox_id: A, lasting_storage: LASTING },
+            answer: { saved: true, name: 'notes/plan.md', size: 7, content_type: 'text/plain', sandbox_id: A, lasting_storage: LASTING, notice: NEW_SANDBOX },
         });
         expect(await call('demo_list_objects', { sandbox_id: A })).toEqual({
             isError: false,
@@ -85,6 +88,44 @@ describe('the sandbox tools', () => {
         expect(demo.requests.map((request) => request.secret)).toEqual([secret, secret, secret]);
         expect(fetched).toHaveLength(3);
         for (const url of fetched) expect(new URL(url).origin).toBe(demo.url);
+    });
+
+    test('two first files saved at the same moment each say they are in a new sandbox, and each is read back with its own id', async () => {
+        const { call } = await start({ answer: createKeepingAnswers() });
+        const files = [{ name: 'a.txt', content: 'a' }, { name: 'b.txt', content: 'b' }];
+        const saves = await Promise.all(files.map((file) => call('demo_put_object', file)));
+        expect(saves.map(({ answer }) => [answer.saved, answer.notice])).toEqual([[true, NEW_SANDBOX], [true, NEW_SANDBOX]]);
+        const ids = saves.map(({ answer }) => answer.sandbox_id);
+        expect(new Set(ids).size).toBe(2);
+        const reads = await Promise.all(files.map(({ name }, i) => call('demo_get_object', { name, sandbox_id: ids[i] })));
+        expect(reads.map(({ answer }) => [answer.found, answer.content])).toEqual([[true, 'a'], [true, 'b']]);
+        const third = await call('demo_put_object', { name: 'c.txt', content: 'c', sandbox_id: ids[1] });
+        expect(third.answer).toEqual({ saved: true, name: 'c.txt', size: 1, content_type: 'text/plain', sandbox_id: ids[1], lasting_storage: LASTING });
+    });
+
+    test('a save whose answer is lost may be saved, and sending it again leads to the file', async () => {
+        const keep = createKeepingAnswers();
+        let stop;
+        const { call } = await start({ answer: (request) => ({ ...keep(request), stop: request.method === 'PUT' ? stop : undefined }) });
+        const { answer: { sandbox_id: id } } = await call('demo_put_object', { name: 'first.txt', content: 'one' });
+        const file = { name: 'plan.md', content: '# Plan\n' };
+        stop = 'cut';
+        expect(await call('demo_put_object', { ...file, sandbox_id: id })).toEqual({
+            isError: true, answer: { saved: null, name: 'plan.md', sandbox_id: id, lasting_storage: LASTING, notice: MAY_BE_SAVED },
+        });
+        stop = undefined;
+        const listed = await call('demo_list_objects', { sandbox_id: id });
+        expect(listed.answer.files.map(({ name }) => name)).toEqual(['first.txt', 'plan.md']);
+        expect(await call('demo_put_object', { ...file, sandbox_id: id })).toEqual({
+            isError: true, answer: { saved: false, name: 'plan.md', sandbox_id: id, lasting_storage: LASTING, notice: NAME_TAKEN },
+        });
+        expect((await call('demo_get_object', { name: 'plan.md', sandbox_id: id })).answer).toMatchObject({ found: true, content: '# Plan\n' });
+
+        // The id of a first save went with the answer, so its file can't be reached: it is not saved.
+        stop = 'cut';
+        expect(await call('demo_put_object', file)).toEqual({
+            isError: true, answer: { saved: false, name: 'plan.md', sandbox_id: null, lasting_storage: LASTING, notice: UNREACHABLE },
+        });
     });
 
     test('a file of 262,144 bytes is saved as text and as base64; one byte more sends nothing; a larger request gets 413', async () => {
@@ -178,14 +219,18 @@ describe('the sandbox tools', () => {
         ['a redirect', { status: 302, body: '', headers: { Location: '/elsewhere' } }, UNREACHABLE, B],
         ['a 500 that names the sandbox it opened', internal.response, UNREACHABLE, A],
         ['a 200 that is not JSON', { status: 200, body: '<html></html>', headers: html }, UNREACHABLE, B],
-    ])('%s gets its own plain answer from every tool', async (_, response, notice, sandboxId) => {
+        ['a 500 after the old sandbox ended', { ...internal.response, body: { ...internal.response.body, replaced: true } }, `${ENDED} ${UNREACHABLE}`, A],
+        ['a 500 for an id that is not one of ours', { ...internal.response, body: { ...internal.response.body, replaced: true, unknown_id: true } }, `${UNKNOWN} ${UNREACHABLE} ${EARLIER}`, A],
+    ])('%s gets its own plain answer from every tool', async (_, response, said, sandboxId) => {
         const { call, demo } = await start({ answer: () => response });
+        // Nobody knows whether a save that got no answer was made.
+        const unanswered = said.includes(UNREACHABLE);
         const failures = [
-            ['demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' }, { saved: false }],
-            ['demo_list_objects', {}, { files: [], more: false }],
-            ['demo_get_object', { name: 'notes/plan.md' }, { found: false }],
+            ['demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' }, { saved: unanswered ? null : false }, said.replace(UNREACHABLE, MAY_BE_SAVED)],
+            ['demo_list_objects', {}, { files: [], more: false }, said],
+            ['demo_get_object', { name: 'notes/plan.md' }, { found: false }, said],
         ];
-        for (const [tool, args, fields] of failures) {
+        for (const [tool, args, fields, notice] of failures) {
             const { isError, answer } = await call(tool, { ...args, sandbox_id: B });
             expect({ tool, isError, answer }).toMatchObject({ tool, isError: true, answer: { ...fields, sandbox_id: sandboxId, lasting_storage: LASTING, notice } });
         }
@@ -193,7 +238,7 @@ describe('the sandbox tools', () => {
     });
 
     test.each([
-        ['a name that is taken', 'saveNameTaken', 'This sandbox already has a file with that name, and it was left as it is. Choose another name.'],
+        ['a name that is taken', 'saveNameTaken', NAME_TAKEN],
         ['a full sandbox', 'saveWhenFull', 'This sandbox is full: it holds 8 MB in all. Save a smaller file.'],
     ])('a save in %s is not made, and the answer says why and names the open sandbox', async (_, exchange, notice) => {
         const { request } = wire.exchanges[exchange];
@@ -223,7 +268,7 @@ describe('the sandbox tools', () => {
             await jest.advanceTimersByTimeAsync(1);
             await done;
             expect(result.isError).toBe(true);
-            expect(JSON.parse(result.content[0].text)).toMatchObject({ saved: false, sandbox_id: A, notice: UNREACHABLE });
+            expect(JSON.parse(result.content[0].text)).toMatchObject({ saved: null, sandbox_id: A, notice: MAY_BE_SAVED });
         } finally {
             jest.useRealTimers();
         }
@@ -242,11 +287,11 @@ describe('the sandbox tools', () => {
         expect(shown.text).toHaveLength(MAX_ANSWER);
         expect(JSON.parse(shown.text).content).toBe(fits);
 
-        await call('demo_put_object', { name: 'long.txt', content: `${fits}a`, sandbox_id: id });
-        expect(await call('demo_get_object', { name: 'long.txt', sandbox_id: id })).toEqual({
+        await call('demo_put_object', { name: 'more.txt', content: `${fits}a`, sandbox_id: id });
+        expect(await call('demo_get_object', { name: 'more.txt', sandbox_id: id })).toEqual({
             isError: false,
             answer: {
-                found: true, name: 'long.txt', size: fits.length + 1, content_type: 'text/plain', encoding: 'text', sandbox_id: id, lasting_storage: LASTING,
+                found: true, name: 'more.txt', size: fits.length + 1, content_type: 'text/plain', encoding: 'text', sandbox_id: id, lasting_storage: LASTING,
                 notice: 'This file is saved, but it is too long to show here.',
             },
         });
