@@ -26,8 +26,14 @@ describe('messages file', () => {
 
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    test('the list shipped in the image is valid and empty', () => {
-        expect(createMessageSource({ file: DEFAULT_FILE }).current({ newAccount: true })).toEqual([]);
+    test('the list shipped in the image holds the privacy notice through 2027-03-31', () => {
+        const on = (day) => createMessageSource({ file: DEFAULT_FILE, now: () => Date.parse(`${day}T12:00:00Z`) }).current({ newAccount: true });
+        expect(on('2027-03-31')).toEqual([{
+            title: 'Privacy policy update',
+            text: 'From the effective date of our privacy policy, a file you save in the connector\'s sandbox passes through the connector to our demo server. It is deleted when the sandbox ends: after 30 minutes without use, and after 2 hours at most. File names can stay in access logs for 30 days. Files in your own storage never touch the connector.',
+            link: 'https://xns.tech/privacy-policy',
+        }]);
+        expect(on('2027-04-01')).toEqual([]);
     });
 
     test('a message shows from its first day through its last day, counted in UTC', () => {

@@ -79,9 +79,13 @@ curl -fsSL 'https://releases.xns.tech/relayer/install.sh?src=github' | sh
 
 When Claude Code is present, the script also registers this server with it.
 
-On any other system, put the [requirements](#requirements) in place and set your client up as shown below. There is nothing else to install: npx fetches the package on demand. The steps are in [Use with Claude](#use-with-claude).
+On any other system, put the [requirements](#requirements) in place and set your client up as shown below. There is nothing else to install: npx fetches the package on demand.
+
+Prefer a page with copy buttons? [xns.tech/start](https://xns.tech/start) has the steps for Claude Code, Claude Desktop, other clients and a Linux server. The same steps are below, in [Use with Claude](#use-with-claude).
 
 ## Use with Claude
+
+The [start page](https://xns.tech/start) shows these steps for each client.
 
 ### Claude Code
 
@@ -100,7 +104,9 @@ claude mcp add --scope user relayer -- npx @xns-cloud/relayer-mcp@latest
 
 ### Claude Desktop
 
-Add this to your `claude_desktop_config.json`, then start Claude Desktop again. It is the same on macOS, Windows and Linux.
+On a Mac or on Windows, [download the desktop file](https://github.com/xns-cloud/relayer-mcp/releases/latest/download/relayer-mcp.mcpb), drag it onto the Claude Desktop window and choose Install. It needs Docker on this machine.
+
+Or add this to your `claude_desktop_config.json`, then start Claude Desktop again. It is the same on macOS, Windows and Linux.
 
 ```json
 {
@@ -261,25 +267,35 @@ The short version:
 
 ## XNS Cloud Storage for Claude (source only)
 
-`src/hosted/` is a different server, the connector XNS runs at `https://mcp.xns.tech/mcp` so that Claude can
-set up XNS storage from the chat. It is a second entry point, `node src/hosted/index.js`, that serves seven tools over
-stateless streamable HTTP at `/mcp`. It is not in the npm package or the desktop extension. Build it
-with `Dockerfile.hosted`.
+`src/hosted/` is a different server, the connector XNS runs at `https://mcp.xns.tech/mcp` so that
+Claude can try and set up XNS storage from the chat. It is a second entry point, `node
+src/hosted/index.js`, that serves ten tools over stateless streamable HTTP at `/mcp`. It is not in
+the npm package or the desktop extension. Build it with `Dockerfile.hosted`.
 
-`set_up_xns_account` is the one tool that writes. It asks the account service to create the
-signed-in user's storage account on the chosen plan when they have none, and returns the account
-with the steps from there to a working S3 address. An account that already exists is returned
-unchanged. A person new to XNS registers on the sign-in page the client opens. The other six tools
-are read-only.
+Two tools write. `demo_put_object` saves a file in a sandbox (below). `set_up_xns_account` asks the
+account service to create the signed-in user's storage account on the chosen plan when they have
+none, and returns the account with the steps from there to a working S3 address. An account that
+already exists is returned unchanged. A person new to XNS registers on the sign-in page the client
+opens. The other eight tools are read-only.
 
-Three tools answer without sign-in, because they return the same text to everyone:
-`welcome_to_xns`, `estimate_storage_cost` and `get_relayer_setup_bundle`. Starting a session,
-listing the tools and reading the page and the `get_started` prompt need no sign-in either. `set_up_xns_account`, `get_account_status`, `list_my_relayers` and
-`diagnose_relayer_endpoint` need an OAuth bearer token, checked against the identity provider's
-public keys (issuer, audience, authorized party, expiry, subject). Called without one, they get
-HTTP 401 with a `WWW-Authenticate` header that names the sign-in metadata, so a client can start
-sign-in at the first call that needs it. A request that carries a token is always checked, and a
-batch of messages always needs one.
+`demo_put_object`, `demo_list_objects` and `demo_get_object` let a person try the storage with no
+account. The first save opens a private sandbox on the demo server in `DEMO_APP_URL`; the answer
+carries its `sandbox_id`, and each later call passes the newest one on. A file is at most 256 KB, and
+a save never replaces a file. The sandbox ends after 30 minutes without use and after 2 hours at
+most, and its files are deleted then. The connector keeps no file, no name and no id between
+requests. It proves itself to the demo server with the secret in `DEMO_CHAT_SECRET`, which goes in a
+header and never into an answer or a log line. Without that setting the connector still starts, and
+the three tools say a sandbox can't be opened right now.
+
+Six tools answer without sign-in: those three, `welcome_to_xns`, `estimate_storage_cost` and
+`get_relayer_setup_bundle`. Starting a session, listing the tools and reading the page and the
+`get_started` prompt need no sign-in either. `set_up_xns_account`, `get_account_status`,
+`list_my_relayers` and `diagnose_relayer_endpoint` need an OAuth bearer token, checked against the
+identity provider's public keys (issuer, audience, authorized party, expiry, subject). Called
+without one, they get HTTP 401 with a `WWW-Authenticate` header that names the sign-in metadata, so
+a client can start sign-in at the first call that needs it. On a request that needs no sign-in, a
+token that fails the check, or can't be checked, counts as no token, so an expired sign-in never
+stops the open tools. A batch of messages always needs a token.
 
 Two things a client does while connecting are answered without a sign-in challenge, because a 401
 there makes the client ask for sign-in at connect or hide every tool: the `server/discover` message
@@ -287,35 +303,35 @@ some clients send before `initialize`, and a GET or DELETE on the MCP path, whic
 a signed-in client gets.
 
 The requests that pass without sign-in share one budget in each running server process (a burst of
-60, refilled at 20 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
+240, refilled at 40 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
 never counted, and neither are requests refused with 401. Two processes behind one address each
 keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
 place that sees those addresses.
 
 The server instructions tell Claude to lead a new person through getting started: show the welcome
-page, say why an account is needed, set the account up on the plan they pick, then help them choose
-where their Relayer runs and hand them the published guide for that place. The person runs the
-steps. No tool, page or prompt of the hosted connector returns a command or a script, and the
-instructions tell Claude never to run what the tools return.
+page, offer to save a file in a sandbox, say why an account is needed, set the account up on the
+plan they pick, then help them choose where their Relayer runs and hand them the start page for that
+place. The person runs the steps. No tool, page or prompt of the hosted connector returns a command
+or a script, and the instructions tell Claude never to run what the tools return.
 
 `welcome_to_xns` and `set_up_xns_account` point at one page, `ui://xns/concierge-<hash>.html`
-(`src/hosted/ui/concierge.html`; the address carries a fingerprint of the file so hosts fetch a changed page fresh), which hosts that support MCP Apps show inside the chat: the
-welcome view with the plans, and the setup view with the Relayer options and how to connect tools.
-Every step offers both ways: do it right in the page (set up the account on a plan, show a Relayer
-option's setup steps, both by calling this connector's own tools) or open it elsewhere (the plan's
-sign-up page on the XNS website, the setup guide). A failed
-call shows its error. The page is one file
+(`src/hosted/ui/concierge.html`; the address carries a fingerprint of the file so hosts fetch a
+changed page fresh), which hosts that support MCP Apps show inside the chat: the welcome view with
+the plans, and the setup view with the Relayer options and how to connect tools. Every step offers
+both ways: do it right in the page (set up the account on a plan, show a Relayer option's setup
+steps, both by calling this connector's own tools) or open it elsewhere (the start page on the XNS
+website). Every link opens `https://xns.tech/`. A failed call shows its error. The page is one file
 that loads nothing from anywhere else. Hosts without MCP Apps get the same facts as text.
 
 `welcome_to_xns` and `set_up_xns_account` add a `messages` list to their answers: notices such as an offer or a deadline.
-They come from a JSON file, `src/hosted/data/messages.json` in the image (empty) or the file
+They come from a JSON file, `src/hosted/data/messages.json` in the image or the file
 `MCP_MESSAGES_FILE` names, so they change without a new build:
 
 ```json
-{ "messages": [ { "title": "…", "text": "…", "link": "https://…", "audience": "new_accounts", "from": "2026-01-01", "through": "2026-01-31" } ] }
+{ "messages": [ { "title": "…", "text": "…", "link": "https://xns.tech/…", "audience": "new_accounts", "from": "2026-01-01", "through": "2026-01-31" } ] }
 ```
 
-`title` (up to 80 characters) and `text` (up to 500) are required. `link` must be https. `audience`
+`title` (up to 80 characters) and `text` (up to 500) are required. `link` must start with `https://xns.tech/`. `audience`
 is `everyone` (the default) or `new_accounts`, which shows the message only in the answer that
 created the account; the welcome page shows only `everyone` messages. `from` and `through` are real UTC days, both included, with `from` no later
 than `through`. At most five messages. A file that breaks these rules stops the server at start-up;
@@ -325,7 +341,10 @@ saves by replacing the file leaves a single-file mount pointing at the old copy.
 
 Settings, all environment variables with public defaults: `PORT` (8080), `MCP_RESOURCE_URL`,
 `KEYCLOAK_ISSUER`, `KEYCLOAK_JWKS_URL`, `MCP_CLIENT_ID`, `CONSOLE_API_URL`, `MCP_DOCS_URL`,
-`MCP_MESSAGES_FILE` (unset).
+`MCP_MESSAGES_FILE` (unset), `DEMO_APP_URL` (http only for an address on the same machine). One more
+has no default: `DEMO_CHAT_SECRET`, 32 to 256 printable ASCII characters with no space, the same
+value the demo server has. When it is missing or doesn't fit, a line on stderr names the setting at
+start.
 `GET /health` returns the version. `src/hosted/data/SOURCES.md` lists the vendored price files.
 
 ## Desktop extension (MCPB)

@@ -8,6 +8,7 @@ const MAX_MESSAGES = 5;
 const MAX_TITLE = 80;
 const MAX_TEXT = 500;
 const AUDIENCES = ['everyone', 'new_accounts'];
+const LINK_PREFIX = 'https://xns.tech/';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function requireText(value, name, max) {
@@ -38,7 +39,8 @@ function optionalLink(value) {
     } catch {
         throw new Error('link must be a valid URL');
     }
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('link must be a plain https URL');
+    // The parsed form is compared, so a sign-in, a port or another host in the address is refused.
+    if (!parsed.href.startsWith(LINK_PREFIX)) throw new Error(`link must start with ${LINK_PREFIX}`);
     return parsed.href;
 }
 
