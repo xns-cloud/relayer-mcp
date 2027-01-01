@@ -31,8 +31,9 @@
   request can be 1 MB (256 KB before).
 - Hosted connector: two new settings, `DEMO_APP_URL` and `DEMO_CHAT_SECRET`. Without the second it starts as before, and
   the three sandbox tools say a sandbox can't be opened right now.
-- Hosted connector: the log says `sandbox_cannot_open` with the reason, at most once a minute, and `sandbox_open` when a
-  sandbox works again. A start without `DEMO_CHAT_SECRET` and three calls in a row with no answer are such reasons.
+- Hosted connector: the log says `sandbox_cannot_open` with the reason when that begins, then at most once a minute, and
+  `sandbox_open` when it works again. A start without `DEMO_CHAT_SECRET` is such a reason. So are three calls with no
+  answer, in a row or among those that need a new sandbox.
 - Hosted connector: the cloud setup guide says which ports to open, which DNS record to add and what the S3 address is
   when the setup file has a domain in it, and the account answer says where to find the XNS console.
 - On Linux, `install_relayer` with no folder named uses `/opt/xns-relayer` when you can write there, and `xns-relayer`

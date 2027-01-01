@@ -14,8 +14,8 @@ const USABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // same id fails again on every later call.
 const UNUSABLE_ID = 'malformed';
 const LOG_EVERY_MS = 60 * 1000;
-// One call with no answer can be a cut connection. This many in a row is the demo server.
-const UNANSWERED_IN_A_ROW = 3;
+// One call with no answer can be a cut connection. This many is the demo server.
+const TOO_MANY_UNANSWERED = 3;
 
 const isText = (value) => typeof value === 'string';
 const isSize = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -62,31 +62,39 @@ function kindOf(err) {
 }
 
 /**
- * Two kinds of log line, for whoever watches the service: the sandbox can't be opened, with the
- * reason, at most once a minute; and the first time it works after a start or after that. Calls
- * that get no answer are such a reason from the third in a row.
+ * Two kinds of log line, for whoever watches the service: a sandbox can't be opened, with the
+ * reason, when that begins and then at most once a minute; and the first time it works after a
+ * start or after that. The newest of them is what is true now.
+ *
+ * Calls with no answer are such a reason from the third in a row, and from the third that needed a
+ * new sandbox since a file was last saved in one. The second count is there because an open sandbox
+ * can go on answering while no new one can be opened: its answers say nothing about a new one.
  */
 function createStateLog({ logEvent, now }) {
     let open = false;
     let loggedAt = -Infinity;
     let unanswered = 0;
+    let notOpened = 0;
     function cannotOpen(reason) {
+        const isDue = open || now() - loggedAt >= LOG_EVERY_MS;
         open = false;
-        if (now() - loggedAt < LOG_EVERY_MS) return;
+        if (!isDue) return;
         loggedAt = now();
         logEvent('sandbox_cannot_open', { reason });
     }
     return {
         cannotOpen,
-        notAnswered() {
+        notAnswered({ needsNew }) {
             unanswered += 1;
-            if (unanswered >= UNANSWERED_IN_A_ROW) cannotOpen('no_answer');
+            if (needsNew) notOpened += 1;
+            if (Math.max(unanswered, notOpened) >= TOO_MANY_UNANSWERED) cannotOpen('no_answer');
         },
         answered() {
             unanswered = 0;
         },
-        opened() {
-            if (open) return;
+        worked({ savedInNew }) {
+            if (savedInNew) notOpened = 0;
+            if (open || notOpened > 0) return;
             open = true;
             logEvent('sandbox_open');
         },
@@ -158,15 +166,16 @@ function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, 
         if (status === 409 && action === 'save' && (body.code === 'name_taken' || body.code === 'sandbox_full')) return { situation: body.code, ...known };
         const result = status === 200 && known.sandboxId !== null && READERS[action](body);
         if (!result) return unreachable(`status ${status}`, known);
-        state.opened();
         return { situation: 'done', ...known, ...result };
     }
 
     // Any answer, one that turns the call down too, ends a run of calls with no answer.
     async function ask(action, request) {
         const result = await askOnce(action, request);
-        if (result.situation === 'unreachable') state.notAnswered();
+        const needsNew = !request.sandboxId || result.lost !== null;
+        if (result.situation === 'unreachable') state.notAnswered({ needsNew });
         else state.answered();
+        if (result.situation === 'done') state.worked({ savedInNew: needsNew && action === 'save' });
         return result;
     }
 

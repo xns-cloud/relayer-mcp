@@ -311,13 +311,15 @@ describe('the sandbox tools', () => {
         expect(words).toEqual([['sandbox_unreachable', 'BodyTooLarge'], ['sandbox_unreachable', 'UND_ERR_SOCKET'], ['sandbox_unreachable', 'AbortError']]);
     });
 
+    const statesIn = (diagnostics) => diagnostics.map((line) => JSON.parse(line)).filter(({ event }) => event !== 'sandbox_unreachable').map(({ event, reason }) => reason ?? event);
+
     test('from the third call in a row with no answer the log says the sandbox can\'t be opened, once a minute, until one works', async () => {
         const down = { status: 502, body: 'Bad Gateway' };
         const { saveNameTaken } = wire.exchanges;
         let clock = Date.UTC(2027, 0, 4);
         let response;
         const { call, diagnostics } = await start({ answer: () => response, now: () => clock });
-        const states = () => diagnostics.map((line) => JSON.parse(line)).filter(({ event }) => event !== 'sandbox_unreachable').map(({ event, reason }) => reason ?? event);
+        const states = () => statesIn(diagnostics);
         async function ask(...responses) {
             for (response of responses) await call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n', sandbox_id: A });
         }
@@ -338,6 +340,47 @@ describe('the sandbox tools', () => {
         expect(states()).toEqual(['sandbox_open', 'no_answer', 'no_answer', 'sandbox_open']);
         // Each call with no answer has its own line as well.
         expect(diagnostics.filter((line) => line.includes('"sandbox_unreachable"'))).toHaveLength(11);
+    });
+
+    test('while no new sandbox can be opened the log says so, whatever still works in an open one, until one is opened', async () => {
+        const ENDED = `sbx_${'E'.repeat(32)}`;
+        const keep = createKeepingAnswers();
+        let isFull = false;
+        // A full disk: nothing can be saved, and what was saved before can still be listed.
+        const answer = (request) => (isFull && request.method === 'PUT'
+            ? { status: 500, body: { code: 'internal', replaced: request.sandbox === ENDED } }
+            : keep(request));
+        const { call, diagnostics } = await start({ answer });
+        const states = () => statesIn(diagnostics);
+        const saveFirst = () => call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' });
+        const { answer: { sandbox_id: id } } = await saveFirst();
+        const list = async (sandboxId) => expect(await call('demo_list_objects', { sandbox_id: sandboxId })).toMatchObject({ isError: false });
+        const listOpen = () => list(id);
+        const listAfterEnd = () => list(ENDED);
+        const saveAfterEnd = () => call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n', sandbox_id: ENDED });
+
+        isFull = true;
+        for (const ask of [saveFirst, listOpen, saveFirst, listOpen]) await ask();
+        expect(states()).toEqual(['sandbox_open']);
+        // A save with an ended id needs a new sandbox too.
+        for (const ask of [saveAfterEnd, listOpen]) await ask();
+        expect(states()).toEqual(['sandbox_open', 'no_answer']);
+        // A new sandbox that is only listed doesn't show that a file can be saved in one.
+        for (const ask of [listOpen, listAfterEnd]) await ask();
+        expect(states()).toHaveLength(2);
+        isFull = false;
+        await saveFirst();
+        expect(states()).toEqual(['sandbox_open', 'no_answer', 'sandbox_open']);
+    });
+
+    test('a fault that comes back within the minute is logged again, so the newest line is true', async () => {
+        const { firstSave, secretRefused } = wire.exchanges;
+        let response;
+        const { call, diagnostics } = await start({ answer: () => response, now: () => Date.UTC(2027, 0, 4) });
+        for ({ response } of [secretRefused, secretRefused, firstSave, secretRefused, secretRefused]) {
+            await call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' });
+        }
+        expect(statesIn(diagnostics)).toEqual(['secret_refused', 'sandbox_open', 'secret_refused']);
     });
 
     test('a file is shown while the whole answer is 140,000 characters or less, and is only described past that', async () => {
