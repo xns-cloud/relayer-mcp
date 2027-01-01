@@ -1,7 +1,7 @@
 'use strict';
 
-class BodyTooLarge extends Error {}
-class BodyUnreadable extends Error {}
+class BodyTooLarge extends Error { name = 'BodyTooLarge'; }
+class BodyUnreadable extends Error { name = 'BodyUnreadable'; }
 
 /**
  * Reads a fetch response body as text, counting bytes as they arrive and stopping at the cap,

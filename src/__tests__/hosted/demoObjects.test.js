@@ -274,6 +274,72 @@ describe('the sandbox tools', () => {
         }
     });
 
+    test('a reply that is too long, one that is cut off and one that stops coming are logged by three different words', async () => {
+        const { list } = wire.exchanges;
+        let response;
+        const demo = await startFakeDemoServer(() => response);
+        running.push(demo);
+        let begun;
+        const fetchImpl = async (...request) => {
+            const res = await fetch(...request);
+            begun();
+            return res;
+        };
+        const words = [];
+        const demoStorage = createDemoStorage({
+            appUrl: demo.url, secret: crypto.randomBytes(24).toString('base64url'), fetchImpl,
+            logFailure: (event, { message }) => words.push([event, message]),
+        });
+        const ask = () => {
+            const replyBegun = new Promise((resolve) => { begun = resolve; });
+            return { replyBegun, reply: demoStorage.list({ sandboxId: A }) };
+        };
+        const noAnswer = { situation: 'unreachable', sandboxId: null, lost: null };
+        for (response of [{ status: 200, body: 'x'.repeat(1024 * 1024 + 1) }, { ...list.response, stop: 'cut' }]) {
+            expect(await ask().reply).toEqual(noAnswer);
+        }
+        response = { ...list.response, stop: 'stall' };
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'queueMicrotask'] });
+        try {
+            const { replyBegun, reply } = ask();
+            await replyBegun;
+            await jest.advanceTimersByTimeAsync(10000);
+            expect(await reply).toEqual(noAnswer);
+        } finally {
+            jest.useRealTimers();
+        }
+        expect(words).toEqual([['sandbox_unreachable', 'BodyTooLarge'], ['sandbox_unreachable', 'UND_ERR_SOCKET'], ['sandbox_unreachable', 'AbortError']]);
+    });
+
+    test('from the third call in a row with no answer the log says the sandbox can\'t be opened, once a minute, until one works', async () => {
+        const down = { status: 502, body: 'Bad Gateway' };
+        const { saveNameTaken } = wire.exchanges;
+        let clock = Date.UTC(2027, 0, 4);
+        let response;
+        const { call, diagnostics } = await start({ answer: () => response, now: () => clock });
+        const states = () => diagnostics.map((line) => JSON.parse(line)).filter(({ event }) => event !== 'sandbox_unreachable').map(({ event, reason }) => reason ?? event);
+        async function ask(...responses) {
+            for (response of responses) await call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n', sandbox_id: A });
+        }
+        const works = wire.exchanges.firstSave.response;
+
+        await ask(down, down, works, down, down);
+        expect(states()).toEqual(['sandbox_open']);
+        // An answer that turns the save down is an answer too.
+        await ask(saveNameTaken.response, down, down, allInUse.response, down, down);
+        expect(states()).toEqual(['sandbox_open']);
+        await ask(down);
+        expect(states()).toEqual(['sandbox_open', 'no_answer']);
+        expect(diagnostics.at(-1)).toMatch(/^\{"time":"[^"]+","event":"sandbox_cannot_open","reason":"no_answer"\}$/);
+        await ask(down);
+        expect(states()).toHaveLength(2);
+        clock += 60 * 1000;
+        await ask(down, works, works);
+        expect(states()).toEqual(['sandbox_open', 'no_answer', 'no_answer', 'sandbox_open']);
+        // Each call with no answer has its own line as well.
+        expect(diagnostics.filter((line) => line.includes('"sandbox_unreachable"'))).toHaveLength(11);
+    });
+
     test('a file is shown while the whole answer is 140,000 characters or less, and is only described past that', async () => {
         const { callRaw, call } = await start({ answer: createKeepingAnswers() });
         const answerWith = (content, size) => JSON.stringify({
@@ -311,8 +377,10 @@ describe('the sandbox tools', () => {
         const demoChatSecret = secretOf();
         let clock = Date.UTC(2027, 0, 4);
         const { call, demo, log, diagnostics } = await start({ answer: () => response, config: { demoChatSecret }, now: () => clock });
-        // A start without a usable secret is logged by the setting's name.
-        expect(diagnostics.map((line) => JSON.parse(line).setting)).toEqual(reason === 'secret_missing' ? ['DEMO_CHAT_SECRET'] : []);
+        // A start without a usable secret is logged at once, by the setting's name and as a sandbox that can't be opened.
+        expect(diagnostics.map((line) => JSON.parse(line)).map(({ event, setting, reason: why }) => [event, setting ?? why])).toEqual(
+            reason === 'secret_missing' ? [['setting_missing_or_not_usable', 'DEMO_CHAT_SECRET'], ['sandbox_cannot_open', reason]] : []
+        );
         const calls = [
             ['demo_put_object', { name: 'private-name.txt', content: 'private-words' }],
             ['demo_list_objects', {}],

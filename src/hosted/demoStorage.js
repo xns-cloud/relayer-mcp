@@ -14,6 +14,8 @@ const USABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // same id fails again on every later call.
 const UNUSABLE_ID = 'malformed';
 const LOG_EVERY_MS = 60 * 1000;
+// One call with no answer can be a cut connection. This many in a row is the demo server.
+const UNANSWERED_IN_A_ROW = 3;
 
 const isText = (value) => typeof value === 'string';
 const isSize = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -47,18 +49,41 @@ function whatWasLost({ replaced, unknown_id: unknownId }) {
 }
 
 /**
+ * What kind of failure an error is: the first code down its chain of causes, else the name of the
+ * deepest cause. Never a message: a message can quote a header or an address.
+ */
+function kindOf(err) {
+    let name = 'Error';
+    for (let cause = err; cause; cause = cause.cause) {
+        if (isText(cause.code)) return cause.code;
+        if (isText(cause.name)) name = cause.name;
+    }
+    return name;
+}
+
+/**
  * Two kinds of log line, for whoever watches the service: the sandbox can't be opened, with the
- * reason, at most once a minute; and the first time it works after a start or after that.
+ * reason, at most once a minute; and the first time it works after a start or after that. Calls
+ * that get no answer are such a reason from the third in a row.
  */
 function createStateLog({ logEvent, now }) {
     let open = false;
     let loggedAt = -Infinity;
+    let unanswered = 0;
+    function cannotOpen(reason) {
+        open = false;
+        if (now() - loggedAt < LOG_EVERY_MS) return;
+        loggedAt = now();
+        logEvent('sandbox_cannot_open', { reason });
+    }
     return {
-        cannotOpen(reason) {
-            open = false;
-            if (now() - loggedAt < LOG_EVERY_MS) return;
-            loggedAt = now();
-            logEvent('sandbox_cannot_open', { reason });
+        cannotOpen,
+        notAnswered() {
+            unanswered += 1;
+            if (unanswered >= UNANSWERED_IN_A_ROW) cannotOpen('no_answer');
+        },
+        answered() {
+            unanswered = 0;
         },
         opened() {
             if (open) return;
@@ -86,6 +111,8 @@ function createStateLog({ logEvent, now }) {
  */
 function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, logEvent = () => {}, logFailure = () => {} }) {
     const state = createStateLog({ logEvent, now });
+    // Said at the start, so the fault is known before the first person meets it.
+    if (!secret) state.cannotOpen('secret_missing');
 
     async function send({ method, name, sandboxId, contentType, body }) {
         const url = new URL(FILES_PATH, appUrl);
@@ -113,14 +140,13 @@ function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, 
         return { situation: 'unreachable', ...known };
     }
 
-    async function ask(action, request) {
+    async function askOnce(action, request) {
         if (!secret) return cannotOpen('secret_missing');
         let reply;
         try {
             reply = await send(request);
         } catch (err) {
-            // Only what kind of failure it was: a message can quote a header or an address.
-            return unreachable([err.cause?.code, err.name].find(isText));
+            return unreachable(kindOf(err));
         }
         const { status, body } = reply;
         const known = { sandboxId: isText(body.sandbox_id) && USABLE_ID.test(body.sandbox_id) ? body.sandbox_id : null, lost: whatWasLost(body) };
@@ -134,6 +160,14 @@ function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, 
         if (!result) return unreachable(`status ${status}`, known);
         state.opened();
         return { situation: 'done', ...known, ...result };
+    }
+
+    // Any answer, one that turns the call down too, ends a run of calls with no answer.
+    async function ask(action, request) {
+        const result = await askOnce(action, request);
+        if (result.situation === 'unreachable') state.notAnswered();
+        else state.answered();
+        return result;
     }
 
     return {
