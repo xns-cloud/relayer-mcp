@@ -12,37 +12,42 @@ const TITLE = 'Set up XNS account';
 
 const ACCOUNT_SETUP_PATH = '/api/mcp/account-setup';
 const DEMO_URL = 'https://xns.tech/demo';
-const CLI_GUIDE_URL = 'https://github.com/xns-cloud/xns-cli#install';
+const CLI_GUIDE_URL = 'https://xns.tech/setup-guide';
+// The start page with the mark that tells XNS the visit came from this connector.
+const START_PAGE_URL = 'https://xns.tech/start?ref=claude-connector';
+
+// The one-line install refuses to run as root, and new servers at some providers have no other user.
+const ROOT_LOGIN = 'If the server comes with only a root login, paste the setup file from the page\'s cloud server guide when you create it. It makes your own user and installs the Relayer.';
 
 // In the order they are recommended: agents need a Relayer that stays on.
 const RELAYER_OPTIONS = [
     {
         id: 'new_cloud_server',
         where: 'A new cloud server.',
-        needs: 'A new Ubuntu 24.04 server from your cloud provider. You paste one setup file from the guide when you create it. Add a domain you own for an https address.',
+        needs: `A new Ubuntu 24.04 server from your cloud provider, and one line from the start page to paste on it as your own user, not root. ${ROOT_LOGIN} Add a domain you own for an https address.`,
         fits: 'Agents and pipelines. It stays on, and with a domain they reach it over https from anywhere.',
         setupTarget: 'cloud',
     },
     {
         id: 'existing_server',
         where: 'A server or always-on machine you already have.',
-        needs: 'One line to paste on Ubuntu 24.04 or Debian 12; Docker on anything else.',
+        needs: 'One line to paste on Ubuntu 24.04 or Debian 12. On anything else, Docker and an MCP client such as Claude Code.',
         fits: 'Agents, apps and backup tools on your own network.',
         setupTarget: 'local',
     },
     {
         id: 'this_computer',
         where: 'The computer you are working on.',
-        needs: 'Mac, Windows or Linux. The guide covers installing Docker.',
+        needs: 'Mac, Windows or Linux, with Docker running. The page says what else each client needs.',
         fits: 'Trying XNS, or apps that run on the same machine.',
         setupTarget: 'local',
     },
 ];
 
-// Every new account that starts on XNS Hold gets this (Ken, 2026-12-22, and the console's
-// sign-up promotion). It is not in pricing.json, so it is said here.
+// Every new account that starts on XNS Hold gets this. It is not in pricing.json, so it is said
+// here.
 const HOLD_START = 'New accounts start with 100 GB free for 90 days, no card needed';
-// The console's own words for how it counts the free storage (Home.vue, AccountCharges.vue).
+// The console's own words for how it counts the free storage.
 const FREE_COUNTED = 'The free 100 GB is counted as network storage (your data plus redundancy)';
 
 // Plan names, prices and terms come from the same copy of pricing.json the cost tool reads, so
@@ -55,9 +60,9 @@ function planFrom(id, entry) {
         price: `$${spec.price} per ${spec.unitText}`,
         terms: entry.terms,
         fits: entry.best_for,
+        startPage: START_PAGE_URL,
     };
     if (entry.fair_use) plan.fairUse = entry.fair_use;
-    if (entry.sign_up_url) plan.signUp = entry.sign_up_url;
     return plan;
 }
 
@@ -75,10 +80,10 @@ function relayerStep(location) {
     const options = location ? RELAYER_OPTIONS.filter((option) => option.id === location) : RELAYER_OPTIONS;
     return {
         title: 'Run a Relayer',
-        why: 'The Relayer is a gateway you run, and it is your S3 address. Your files go from it straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
+        why: 'The Relayer is a gateway you run, and it is your S3 address. Your files go from it straight to the storage network: files in your own storage never touch this connector.',
         options,
         how: 'get_relayer_setup_bundle returns the setup guide: pass the setupTarget of the option you pick as its target. You follow the guide yourself.',
-        after: 'Open the Relayer dashboard on port 8888 of that machine (over SSH when it has a public address; the guide shows how), sign in with your XNS account and claim the Relayer.',
+        after: 'Open the Relayer dashboard on port 8888 of that machine (over SSH when it has a public address; the page\'s Linux server tab links the steps), sign in with your XNS account and claim the Relayer.',
     };
 }
 
@@ -97,7 +102,7 @@ function isSetupAnswer(data) {
     return data.accounts.length > 0 || data.created === true;
 }
 
-function accountReport(data, consoleUrl) {
+function accountReport(data) {
     const created = data.created === true;
     let summary = ALREADY_THERE;
     if (created) summary = data.accounts.length > 0 ? CREATED : CREATED_UNREAD;
@@ -105,8 +110,7 @@ function accountReport(data, consoleUrl) {
         created,
         summary,
         accounts: data.accounts.map(shapeAccount),
-        console: consoleUrl,
-        manage: `Billing and payment details are in the XNS console: ${consoleUrl}. To change plan, open a support ticket there.`,
+        manage: 'Billing and payment details are in the XNS console. To change plan, open a support ticket there.',
     };
 }
 
@@ -141,7 +145,7 @@ function buildSteps(location) {
 module.exports = function registerSetUpXnsAccount(server, options = {}) {
     const { pricing } = loadData(options.dataDir);
     const plans = plansFrom(pricing);
-    const { consoleClient, messages, consoleUrl } = options;
+    const { consoleClient, messages } = options;
 
     server.registerTool(
         TOOL_NAME,
@@ -159,7 +163,7 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
             try {
                 const data = await consoleClient.postJson(ACCOUNT_SETUP_PATH, extra.authInfo.token, plan ? { plan } : {});
                 if (!isSetupAnswer(data)) throw new AccountServiceError(UNEXPECTED_ANSWER, 200);
-                const account = accountReport(data, consoleUrl);
+                const account = accountReport(data);
                 const answer = {
                     account,
                     messages: messages.current({ newAccount: account.created }),
@@ -181,3 +185,5 @@ module.exports = function registerSetUpXnsAccount(server, options = {}) {
 
 module.exports.plansFrom = plansFrom;
 module.exports.DEMO_URL = DEMO_URL;
+module.exports.START_PAGE_URL = START_PAGE_URL;
+module.exports.ROOT_LOGIN = ROOT_LOGIN;

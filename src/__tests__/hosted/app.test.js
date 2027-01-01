@@ -5,6 +5,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { createApp } = require('../../hosted/app');
+const { createMessageSource, DEFAULT_FILE } = require('../../hosted/messages');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
 const { wire } = require('./fakeDemoServer');
@@ -309,8 +310,8 @@ describe('hosted app', () => {
         expect(report.account.created).toBe(true);
         expect(report.account.summary).toMatch(/^A new XNS storage account was created/);
         expect(report.account.accounts).toEqual([{ id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12 }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null } }]);
-        expect(report.account.manage).toBe('Billing and payment details are in the XNS console: https://console.example.test. To change plan, open a support ticket there.');
-        expect(report.messages).toEqual([]);
+        expect(report.account.manage).toBe('Billing and payment details are in the XNS console. To change plan, open a support ticket there.');
+        expect(report.messages).toEqual(createMessageSource({ file: DEFAULT_FILE }).current({ newAccount: true }));
         expect(report.plans.map((plan) => plan.id)).toEqual(['twelve', 'six']);
         expect(report.plans.map((plan) => plan.name)).toEqual(['XNS Flow', 'XNS Hold']);
         expect(report.plans.map((plan) => plan.price)).toEqual(['$12.00 per TB per month', '$6.00 per TB per month']);
@@ -323,7 +324,7 @@ describe('hosted app', () => {
         expect(report.steps.map((step) => step.step)).toEqual([1, 2, 3]);
         expect(report.steps[0].link).toBe('https://xns.tech/demo');
         expect(report.steps[1].options).toEqual([expect.objectContaining({ id: 'new_cloud_server', setupTarget: 'cloud' })]);
-        expect(report.steps[2].cli.guide).toBe('https://github.com/xns-cloud/xns-cli#install');
+        expect(report.steps[2].cli.guide).toBe('https://xns.tech/setup-guide');
         expect(report.steps[2].cli.signIn).toContain('secret key');
         expect(report.steps[2].cli.signIn).toContain('your https address with a domain');
         expect(report.steps[2].address).toContain(':9000');

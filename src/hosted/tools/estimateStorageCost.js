@@ -133,7 +133,6 @@ function estimate(data, terabytes, downloadTerabytes, today = utcDay()) {
             monthlyUsd: usd(storage + egress.usd),
             storageUsd: usd(storage),
             downloadsUsd: usd(egress.usd),
-            sourceUrl: vendor.source_url,
             retrieved: vendor.retrieved,
         };
         if (egress.note) entry.note = egress.note;
@@ -176,7 +175,7 @@ function estimate(data, terabytes, downloadTerabytes, today = utcDay()) {
                 ? ['The requested downloads are above XNS Hold\'s free allowance (1x the data stored), and the published terms give no price beyond it, so the XNS Hold figure is storage only. XNS Flow includes unlimited downloads.']
                 : []),
             'XNS prices include protection overhead, and XNS Flow has no request fees. 30-day minimum retention applies.',
-            'Competitor figures are list prices from each vendor\'s own page on the date shown, with request fees and minimums not modeled. Check sourceUrl before relying on them.',
+            'Competitor figures are list prices from each vendor\'s own page on the date shown, with request fees and minimums not modeled.',
         ],
     };
 }

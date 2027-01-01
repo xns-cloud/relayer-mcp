@@ -287,7 +287,7 @@
         stepButton(label, function () {
           return callTool('set_up_xns_account', { plan: plan.id }).then(render);
         }, plan.id === 'twelve' ? '' : 'quiet'),
-        plan.signUp ? linkButton('Sign up on the website', plan.signUp, 'link small') : null,
+        plan.startPage ? linkButton('See how to get started', plan.startPage, 'link small') : null,
       ]) : null,
     ]);
   }
@@ -297,6 +297,7 @@
       el('div', { class: 'brand', text: 'XNS' }),
       el('h1', { class: 'hero', text: str(data.headline) }),
       el('p', { class: 'muted', text: str(data.pitch) }),
+      el('div', { class: 'row' }, [chatButton('Try it: save a file', 'Save a small file in the XNS sandbox so I can try it.')]),
     ].concat(comparisonParts(data.comparison), noticeCards(data.messages), [
       el('h2', { text: 'Pick a plan' }),
       el('div', { class: 'grid' }, list(data.plans).map(planCard)),
@@ -402,7 +403,6 @@
       el('p', { class: 'muted', text: str(cli.signIn) }),
       el('p', { class: 'muted small', text: str(tools.address) }),
       el('div', { class: 'row' }, [
-        account.console ? linkButton('Open the XNS console', account.console) : null,
         demo.link ? linkButton('Watch the demo', demo.link) : null,
       ]),
       el('p', { class: 'muted', text: str(account.manage) }),

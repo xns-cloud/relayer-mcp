@@ -4,14 +4,19 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createApp } = require('../../hosted/app');
+const { createMessageSource, DEFAULT_FILE } = require('../../hosted/messages');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
 const { createSigner, testConfig, ISSUER, RESOURCE, CLIENT_ID } = require('./helpers');
+const { openPage } = require('./fakePage');
+const { hits } = require('./refusedText');
 
 const PAGE_FILE = path.join(__dirname, '..', '..', 'hosted', 'ui', 'concierge.html');
 // The address carries the first 12 hex characters of the page's SHA-256, worked out here from the file.
 const PAGE_URI = `ui://xns/concierge-${require('crypto').createHash('sha256').update(fs.readFileSync(PAGE_FILE)).digest('hex').slice(0, 12)}.html`;
 const PRICING = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'hosted', 'data', 'pricing.json'), 'utf8'));
 const INITIALIZE = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
+const START_PAGE = 'https://xns.tech/start?ref=claude-connector';
+const ROOT_LOGIN = 'If the server comes with only a root login, paste the setup file from the page\'s cloud server guide when you create it. It makes your own user and installs the Relayer.';
 const SETUP_ANSWER = { created: true, accounts: [{ id: 'a1', name: 'Primary Account', plan: { id: 'six', usdPerTb: 6 } }] };
 
 function rpc(method, params) {
@@ -68,24 +73,62 @@ describe('hosted concierge', () => {
         expect(Buffer.byteLength(text)).toBeLessThanOrEqual(2048);
     });
 
-    // The directory refuses a connector whose answers carry commands Claude could run. Everything
-    // a client can read is checked: the tool list, the page, the prompt and each open or setup answer.
-    test('nothing the connector serves is a command or a script', async () => {
+    test('the ten tools come in order with their titles and labels, and the instructions offer a file before an account', async () => {
+        const { tools } = await app.call('tools/list', {});
+        const reads = { readOnlyHint: true, destructiveHint: false };
+        expect(tools.map(({ name, title, annotations }) => [name, title, annotations])).toEqual([
+            ['welcome_to_xns', 'Welcome to XNS', { ...reads, openWorldHint: false }],
+            ['estimate_storage_cost', 'Estimate storage cost', { ...reads, openWorldHint: false }],
+            ['get_relayer_setup_bundle', 'Get Relayer setup guide', { ...reads, openWorldHint: false }],
+            ['demo_put_object', 'Try it: save a file', { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }],
+            ['demo_list_objects', 'Try it: list files', { ...reads, openWorldHint: true }],
+            ['demo_get_object', 'Try it: read a file', { ...reads, openWorldHint: true }],
+            ['set_up_xns_account', 'Set up XNS account', { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }],
+            ['get_account_status', 'Get account status', { ...reads, openWorldHint: true }],
+            ['list_my_relayers', 'List my Relayers', { ...reads, openWorldHint: true }],
+            ['diagnose_relayer_endpoint', 'Diagnose Relayer endpoint', { ...reads, openWorldHint: true }],
+        ].map(([name, title, labels]) => [name, title, { ...labels, title }]));
+
+        const { instructions } = await app.call('initialize', INITIALIZE);
+        expect(Buffer.byteLength(instructions)).toBeLessThanOrEqual(2048);
+        const sandboxAt = instructions.indexOf('demo_put_object');
+        expect(sandboxAt).toBeGreaterThan(-1);
+        expect(sandboxAt).toBeLessThan(instructions.indexOf('set_up_xns_account'));
+    });
+
+    test('every button of both page views opens only xns.tech', async () => {
         const token = await signer.sign();
-        const served = {
-            instructions: await app.call('initialize', INITIALIZE),
-            tools: await app.call('tools/list', {}),
-            prompt: await app.call('prompts/get', { name: 'get_started' }),
-            welcome: await app.call('tools/call', { name: 'welcome_to_xns', arguments: {} }),
-            cost: await app.call('tools/call', { name: 'estimate_storage_cost', arguments: { terabytes: 5 } }),
-            local: await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'local' } }),
-            cloud: await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target: 'cloud' } }),
-            setup: await app.call('tools/call', { name: 'set_up_xns_account', arguments: { plan: 'six' } }, token),
+        const views = [['welcome_to_xns', {}], ['set_up_xns_account', { plan: 'six' }]];
+        const opened = [];
+        const host = async (method, params) => {
+            if (method === 'ui/open-link') opened.push(params.url);
+            return method === 'tools/call' ? app.call('tools/call', params, token) : {};
         };
-        const command = /\b(curl|wget|sudo|chmod|mkdir|apt-get|usermod)(\.exe)? |docker compose (up|pull)|\bssh -|\| ?(ba)?sh\b|#cloud-config|&&|\bxns (auth|mb|cp|ls) |install\.sh/;
-        for (const [name, answer] of Object.entries(served)) {
-            expect({ name, found: JSON.stringify(answer).match(command) }).toEqual({ name, found: null });
+        const isButton = (node) => node.tag === 'button';
+        for (const [name, args] of views) {
+            const result = await app.call('tools/call', { name, arguments: args }, token);
+            // A press can change the page, so each button is pressed on a page of its own.
+            const open = () => { const page = openPage({ host }); page.show(result); return page; };
+            const count = open().app.all(isButton).length;
+            expect(count).toBeGreaterThan(3);
+            for (let at = 0; at < count; at += 1) {
+                const page = open();
+                const button = page.app.all(isButton)[at];
+                const label = button.textContent;
+                button.click();
+                // A press that calls a tool waits for a real answer.
+                while (button.textContent === 'Working...') await page.settle();
+                await page.settle();
+                if (label === 'Show me the steps') {
+                    const guide = page.byId('relayer-steps').all(isButton);
+                    expect(guide.map((node) => node.textContent)).toEqual(['Open the start page']);
+                    guide[0].click();
+                    await page.settle();
+                }
+            }
         }
+        expect(opened).toEqual(expect.arrayContaining([START_PAGE, `${START_PAGE}#linux-server`, 'https://xns.tech/demo', 'https://xns.tech/setup-guide']));
+        expect(opened.filter((address) => !address.startsWith('https://xns.tech/'))).toEqual([]);
     });
 
     test('welcome_to_xns answers without sign-in with the plans, the demo and the page data', async () => {
@@ -97,11 +140,11 @@ describe('hosted concierge', () => {
             ['twelve', `$${PRICING.twelve_dollar_plan.priceSpecification.price} per TB per month`],
             ['six', `$${PRICING.six_dollar_plan.priceSpecification.price} per TB per month`],
         ]);
-        // Each plan carries its own sign-up page, for people who would rather do it on the website.
-        expect(welcome.plans.map((plan) => plan.signUp)).toEqual(['https://console.xns.tech/?plan=twelve', 'https://console.xns.tech/']);
+        // Each plan carries the start page, for people who would rather begin on the website.
+        expect(welcome.plans.map((plan) => plan.startPage)).toEqual([START_PAGE, START_PAGE]);
         expect(welcome.demo).toBe('https://xns.tech/demo');
         expect(welcome.unit).toBe('1 TB = 1024 GB.');
-        expect(welcome.messages).toEqual([]);
+        expect(welcome.messages).toEqual(createMessageSource({ file: DEFAULT_FILE }).current({ newAccount: true }));
         // Hosts that show no page still get the same facts as text.
         const text = result.content[0].text;
         expect(text).toContain('XNS Hold, $6.00 per TB per month');
@@ -179,8 +222,8 @@ describe('hosted concierge', () => {
             answers[target] = result.structuredContent;
         }
         const { local, cloud } = answers;
-        expect(local.guide.url).toBe('https://xns.tech/docs/getting-started');
-        expect(cloud.guide.url).toBe('https://github.com/xns-cloud/relayer-quickstart#run-on-a-cloud-server');
+        expect(local.guide.url).toBe(START_PAGE);
+        expect(cloud.guide.url).toBe(`${START_PAGE}#linux-server`);
         // The Relayer is reachable from the moment it starts, so the firewall comes before the guide.
         expect(local.before).toContain('first close ports 8888 and 9000');
         expect(cloud.before).toContain('close ports 8888 and 9000');
@@ -199,6 +242,25 @@ describe('hosted concierge', () => {
         expect(steps).toContain('open the dashboard over SSH');
         expect(steps).toContain('DNS A record');
         expect(steps).toContain('https://<your domain>:9443');
+    });
+
+    test('both guides open the marked start page, and a server with only a root login is covered', async () => {
+        const guideFor = async (target) => (await app.call('tools/call', { name: 'get_relayer_setup_bundle', arguments: { target } })).structuredContent;
+        const cloud = await guideFor('cloud');
+        const local = await guideFor('local');
+        const setup = await app.call('tools/call', { name: 'set_up_xns_account', arguments: {} }, await signer.sign());
+        const { options } = setup.structuredContent.steps.find((step) => step.options);
+
+        expect(cloud.guide).toEqual({ label: 'Open the start page', url: `${START_PAGE}#linux-server` });
+        expect(cloud.about).toContain(ROOT_LOGIN);
+        expect(local.guide).toEqual({ label: 'Open the start page', url: START_PAGE });
+        for (const tab of ['Claude Code', 'Claude Desktop', 'other MCP clients', 'Linux server']) expect(local.about).toContain(tab);
+        expect(options.map((option) => option.id)).toEqual(['new_cloud_server', 'existing_server', 'this_computer']);
+        expect(options[0].needs).toContain(ROOT_LOGIN);
+
+        const served = { cloud, local, options };
+        expect(JSON.stringify(served)).not.toMatch(/getting-started|github/i);
+        expect(hits(served)).toEqual([]);
     });
 
     test('the get_started prompt asks for the welcome page', async () => {

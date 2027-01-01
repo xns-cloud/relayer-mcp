@@ -166,7 +166,7 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     function buildServer(meta) {
         const server = new McpServer({ name: SERVER_NAME, title: SERVER_TITLE, version: pkg.version }, { instructions });
         const registrar = instrument(server, meta, logFailure);
-        const toolContext = { consoleClient, demoStorage, logFailure, messages, consoleUrl: config.consoleBaseUrl, ...toolOptions };
+        const toolContext = { consoleClient, demoStorage, logFailure, messages, ...toolOptions };
         for (const register of TOOL_MODULES) register(registrar, toolContext);
         registerConciergePage(server, { resourceUrl: config.resourceUrl });
         server.registerPrompt('get_started', {
