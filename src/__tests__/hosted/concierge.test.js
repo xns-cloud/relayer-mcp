@@ -246,8 +246,10 @@ describe('hosted concierge', () => {
         expect(steps).toContain('open the dashboard over SSH');
         expect(steps).toContain('DNS A record');
         expect(steps).toContain('https://<your domain>:9443');
-        // A domain in the setup file gets its certificate over ports 80 and 443; without one, https is set up by hand.
-        expect(cloud.nextSteps[0]).toBe('In your provider\'s firewall, open port 22 to your own address. Keep the other ports closed. If you put a domain in the setup file, open ports 80 and 443 to everyone too: your S3 address is then https://<your domain>.');
+        // A domain in the setup file gets its certificate over ports 80 and 443, once its name points at the
+        // server; without one, https is set up by hand.
+        expect(cloud.nextSteps[0]).toBe('In your provider\'s firewall, open port 22 to your own address. Keep the other ports closed. If you put a domain in the setup file, open ports 80 and 443 to everyone too, and point the domain at the server with a DNS A record. On Cloudflare, set the record to DNS only.');
+        expect(cloud.nextSteps[3]).toBe('Your S3 address is then https://<your domain> if the setup file has one. If not, it is http://localhost:9000 on the server itself.');
         expect(cloud.nextSteps[4]).toMatch(/^Without a domain in the setup file, for https, point a domain you own at that machine/);
         expect(local.nextSteps[3]).toMatch(/^For https, point a domain you own at that machine/);
     });

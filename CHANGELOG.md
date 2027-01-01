@@ -33,8 +33,8 @@
   the three sandbox tools say a sandbox can't be opened right now.
 - Hosted connector: the log says `sandbox_cannot_open` with the reason, at most once a minute, and `sandbox_open` when a
   sandbox works again. A start without `DEMO_CHAT_SECRET` and three calls in a row with no answer are such reasons.
-- Hosted connector: the cloud setup guide says which ports to open when the setup file has a domain in it, and the account
-  answer says where to find the XNS console.
+- Hosted connector: the cloud setup guide says which ports to open, which DNS record to add and what the S3 address is
+  when the setup file has a domain in it, and the account answer says where to find the XNS console.
 - On Linux, `install_relayer` with no folder named uses `/opt/xns-relayer` when you can write there, and `xns-relayer`
   in your home folder when you can't. It stopped at a folder it couldn't make.
 - `install_relayer` stops before it downloads anything when Docker is missing, closed, still starting, refuses you, or

@@ -43,10 +43,10 @@ const GUIDES = {
         about: `For a new Ubuntu 24.04 server at any cloud provider. Create the server, then paste one line from the page's Linux server tab, signed in as your own user, not root. ${ROOT_LOGIN}`,
         before: `Before you create the server, ${CLOSE_PORTS} For an https S3 address, have a domain you own ready.`,
         nextSteps: [
-            'In your provider\'s firewall, open port 22 to your own address. Keep the other ports closed. If you put a domain in the setup file, open ports 80 and 443 to everyone too: your S3 address is then https://<your domain>.',
+            `In your provider's firewall, open port 22 to your own address. Keep the other ports closed. If you put a domain in the setup file, open ports 80 and 443 to everyone too, and point the domain at the server with a DNS A record. ${DNS_ONLY}`,
             'Give the server a few minutes to install the Relayer.',
             `${STOP_LOCAL} Then open the dashboard over SSH, with the steps the page's Linux server tab links, ${CLAIM}`,
-            'Your S3 address is then http://localhost:9000 on the server itself.',
+            'Your S3 address is then https://<your domain> if the setup file has one. If not, it is http://localhost:9000 on the server itself.',
             `Without a domain in the setup file, for https, ${ADD_HTTPS}`,
             'Create an access key in the dashboard and connect your tools.',
         ],
