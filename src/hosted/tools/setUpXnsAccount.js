@@ -110,7 +110,7 @@ function accountReport(data) {
         created,
         summary,
         accounts: data.accounts.map(shapeAccount),
-        manage: 'Billing and payment details are in the XNS console. To change plan, open a support ticket there.',
+        manage: 'Billing and payment details are in the XNS console, which https://xns.tech/pricing links to. To change plan, open a support ticket in the console.',
     };
 }
 
