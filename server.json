@@ -8,12 +8,12 @@
     "url": "https://github.com/xns-cloud/relayer-mcp",
     "source": "github"
   },
-  "version": "0.24.1",
+  "version": "0.25.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@xns-cloud/relayer-mcp",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "transport": {
         "type": "stdio"
       },

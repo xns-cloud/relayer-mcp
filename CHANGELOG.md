@@ -1,9 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.25.0] — 2026-12-31
 
 ### Added
 
+- Hosted connector: save, list and read files in the chat with no account. `demo_put_object`, `demo_list_objects` and
+  `demo_get_object` use a sandbox of your own on the XNS demo server: up to 256 KB a file and 8 MB in all. A save never
+  replaces a file. The sandbox and its files are deleted after 30 minutes without use, and after 2 hours at most.
+- Hosted connector: the welcome page starts with "Try it: save a file", and a notice says what happens to a sandbox file.
+- `PRIVACY.md` has a part for the hosted connector.
+- The README links the start page, [xns.tech/start](https://xns.tech/start), and the desktop file for Claude Desktop.
+- `scripts/local-sandbox.js` runs the hosted connector and its demo server on one machine, and `scripts/sandbox-check.js`
+  saves, lists and reads files through a running connector as one or more clients.
 - `install_relayer` works on a Mac and on Windows with Docker Desktop. It installs into `xns-relayer` in your home
   folder and leaves out the disk mounts Docker Desktop refuses, which kept the monitoring from starting. The answer
   says so in `docker_desktop_mounts`.
@@ -12,6 +20,14 @@
 
 ### Changed
 
+- Hosted connector: every link it gives opens xns.tech. The plans and both setup guides link the start page, other
+  vendors' prices name the vendor and the day they were read, and a notice may only link to xns.tech.
+- Hosted connector: an expired or bad sign-in no longer stops a request that needs none. It counts as a request without
+  sign-in; the account tools still ask for one.
+- Hosted connector: requests without sign-in share a budget of 240 at once and 40 a second (60 and 20 before), and a
+  request can be 1 MB (256 KB before).
+- Hosted connector: two new settings, `DEMO_APP_URL` and `DEMO_CHAT_SECRET`. Without the second it starts as before, and
+  the three sandbox tools say a sandbox can't be opened right now.
 - On Linux, `install_relayer` with no folder named uses `/opt/xns-relayer` when you can write there, and `xns-relayer`
   in your home folder when you can't. It stopped at a folder it couldn't make.
 - `install_relayer` stops before it downloads anything when Docker is missing, closed, still starting, refuses you, or

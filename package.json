@@ -1,7 +1,7 @@
 {
   "name": "@xns-cloud/relayer-mcp",
   "mcpName": "tech.xns/relayer",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Cloud storage for AI agents, S3-compatible. XNS Flow: $12 per TB a month, every read free.",
   "author": "SCP Corp",
   "license": "Apache-2.0",
