@@ -1,0 +1,185 @@
+services:
+  relayer:
+    container_name: xns-relayer       # keep this name — Prometheus scrapes it by name
+    image: releases.xns.tech/xns-relayer:release-latest
+    pull_policy: always         # `up -d` fetches the image this file names, never a stale cache
+    restart: unless-stopped
+    privileged: true            # needed for the Relayer's disk + storage management
+    command: >
+      sh -c '
+      if [ "${RELAYER_AUDIT_MODE:-loki}" = "loki" ]; then
+        export S3GW_AUDIT_NDJSON_PATH=/var/log/relayer-audit/audit.ndjson;
+      fi;
+      exec /xns/xns.sh
+      '
+    ports:
+      - "${BIND_ADDRESS:-}${UI_PORT:-8888}:8888"   # web dashboard
+      - "${BIND_ADDRESS:-}${S3_PORT:-9000}:9000"   # S3 API (plain HTTP, always on)
+      - "${BIND_ADDRESS:-}${S3_TLS_PORT:-9443}:9443"   # S3 API (HTTPS, active once you install a cert)
+    environment:
+      - NODE_ENV=production
+      - XNS_RELEASE_CHANNEL=release
+      - S3GW_AUDIT_WEBHOOK_URL=${S3GW_AUDIT_WEBHOOK_URL:-}
+      - S3GW_AUDIT_WEBHOOK_SECRET=${S3GW_AUDIT_WEBHOOK_SECRET:-}
+      - UI_PORT=${UI_PORT:-8888}
+    volumes:
+      - relayer_data:/relayer     # all data + database + config live here
+      - ${LEGACY_DATA_PATH:-./data}:/relayer-legacy-check:ro
+      # Disks of the host that a person syncs from. Only Linux has them here.
+      - /mnt:/mnt:rslave
+      - audit_logs:/var/log/relayer-audit
+      - relayer_logs:/relayer/log
+    networks:
+      default:
+        ipv4_address: 172.28.0.10
+
+  loki:
+    image: releases.xns.tech/relayer-loki:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["loki"]
+    command:
+      - -config.file=/etc/loki/loki.yml
+    volumes:
+      - loki_data:/loki
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  alloy:
+    image: releases.xns.tech/relayer-alloy:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["loki"]
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - /etc/alloy/config.alloy
+    environment:
+      - S3GW_AUDIT_LOKI_PUSH_URL=${S3GW_AUDIT_LOKI_PUSH_URL:-}
+    depends_on:
+      - loki
+    volumes:
+      - audit_logs:/var/log/relayer-audit:ro
+      - relayer_logs:/relayer/log:ro
+    deploy:
+      resources:
+        limits:
+          memory: ${ALLOY_MEMORY_LIMIT:-512M}
+
+  audit-logrotate:
+    image: releases.xns.tech/relayer-audit-logrotate:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["loki"]
+    volumes:
+      - audit_logs:/var/log/relayer-audit
+    deploy:
+      resources:
+        limits:
+          memory: 32M
+
+  prometheus:
+    container_name: prometheus
+    image: releases.xns.tech/relayer-prometheus:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-2GB}
+    environment:
+      - ALERT_DISK_FREE_BYTES=${ALERT_DISK_FREE_BYTES:-}
+      - ALERT_DISK_FREE_FOR=${ALERT_DISK_FREE_FOR:-}
+      - ALERT_S3_UNREACHABLE_FOR=${ALERT_S3_UNREACHABLE_FOR:-}
+      - ALERT_S3_ERROR_RATE=${ALERT_S3_ERROR_RATE:-}
+      - ALERT_S3_ERROR_RATE_FOR=${ALERT_S3_ERROR_RATE_FOR:-}
+      - ALERT_S3_P95_LATENCY_SECONDS=${ALERT_S3_P95_LATENCY_SECONDS:-}
+      - ALERT_S3_P95_LATENCY_FOR=${ALERT_S3_P95_LATENCY_FOR:-}
+      - ALERT_HOSTIO_DOWN_FOR=${ALERT_HOSTIO_DOWN_FOR:-}
+      - ALERT_GATEWAY_DOWN_FOR=${ALERT_GATEWAY_DOWN_FOR:-}
+      - ALERT_CRASH_LOOP_FOR=${ALERT_CRASH_LOOP_FOR:-}
+      - ALERT_CACHE_PRESSURE_RATIO=${ALERT_CACHE_PRESSURE_RATIO:-}
+      - ALERT_CACHE_PRESSURE_FOR=${ALERT_CACHE_PRESSURE_FOR:-}
+      - ALERT_BRIDGE_STALE_SECONDS=${ALERT_BRIDGE_STALE_SECONDS:-}
+      - ALERT_BRIDGE_STALE_FOR=${ALERT_BRIDGE_STALE_FOR:-}
+      - ALERT_TARGET_DOWN_FOR=${ALERT_TARGET_DOWN_FOR:-}
+      - ALERT_AUDIT_SIEM_DEAD_FOR=${ALERT_AUDIT_SIEM_DEAD_FOR:-}
+    volumes:
+      - prometheus_data:/prometheus
+    deploy:
+      resources:
+        limits:
+          memory: ${PROMETHEUS_MEMORY_LIMIT:-512M}
+
+  alertmanager:
+    container_name: alertmanager
+    image: releases.xns.tech/relayer-alertmanager:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      - ALERTMANAGER_WEBHOOK_URL=${ALERTMANAGER_WEBHOOK_URL:-}
+      - ALERTMANAGER_GROUP_WAIT=${ALERTMANAGER_GROUP_WAIT:-}
+      - ALERTMANAGER_REPEAT_INTERVAL=${ALERTMANAGER_REPEAT_INTERVAL:-}
+      - ALERTMANAGER_SMTP_SMARTHOST=${ALERTMANAGER_SMTP_SMARTHOST:-}
+      - ALERTMANAGER_SMTP_FROM=${ALERTMANAGER_SMTP_FROM:-}
+      - ALERTMANAGER_SMTP_TO=${ALERTMANAGER_SMTP_TO:-}
+      - ALERTMANAGER_SMTP_AUTH_USERNAME=${ALERTMANAGER_SMTP_AUTH_USERNAME:-}
+      - ALERTMANAGER_SMTP_AUTH_PASSWORD=${ALERTMANAGER_SMTP_AUTH_PASSWORD:-}
+      - WATCHDOG_HEARTBEAT_URL=${WATCHDOG_HEARTBEAT_URL:-}
+      - WATCHDOG_REPEAT_INTERVAL=${WATCHDOG_REPEAT_INTERVAL:-}
+    volumes:
+      - alertmanager_data:/alertmanager   # silences + notification log survive recreates
+    deploy:
+      resources:
+        limits:
+          memory: ${ALERTMANAGER_MEMORY_LIMIT:-128M}
+
+  grafana:
+    image: releases.xns.tech/relayer-grafana:release-latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_AUTH_PROXY_ENABLED=true
+      - GF_AUTH_PROXY_HEADER_NAME=X-WEBAUTH-USER
+      - GF_AUTH_PROXY_HEADER_PROPERTY=username
+      - GF_AUTH_PROXY_AUTO_SIGN_UP=true
+      - GF_AUTH_PROXY_WHITELIST=172.28.0.10
+      - GF_USERS_AUTO_ASSIGN_ORG_ROLE=Admin
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana
+    volumes:
+      - grafana_data:/var/lib/grafana
+    deploy:
+      resources:
+        limits:
+          memory: ${GRAFANA_MEMORY_LIMIT:-512M}
+
+  node-exporter:
+    image: prom/node-exporter:v1.11.1
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+    volumes:
+      # rslave: on some Linux kernels `docker compose up` fails without it.
+      - /:/host:ro,rslave     # read-only host metrics for the Node Health page
+
+volumes:
+  relayer_data:
+  relayer_logs:
+  prometheus_data:
+  grafana_data:
+  alertmanager_data:
+  audit_logs:
+  loki_data:
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          gateway: 172.28.0.1

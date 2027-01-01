@@ -1,5 +1,47 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `install_relayer` works on a Mac and on Windows with Docker Desktop. It installs into `xns-relayer` in your home
+  folder and leaves out the disk mounts Docker Desktop refuses, which kept the monitoring from starting. The answer
+  says so in `docker_desktop_mounts`.
+- `install_path` takes a leading `~` as your home folder.
+- Each version's GitHub release carries the desktop extension file, as the GitLab release does.
+
+### Changed
+
+- On Linux, `install_relayer` with no folder named uses `/opt/xns-relayer` when you can write there, and `xns-relayer`
+  in your home folder when you can't. It stopped at a folder it couldn't make.
+- `install_relayer` stops before it downloads anything when Docker is missing, closed, still starting, refuses you, or
+  is set to Windows containers, and says what to do.
+- `check_prerequisites` and every failure of `install_relayer` give the steps for your system: Docker Desktop on a Mac
+  and on Windows, the Linux commands on Linux.
+- The Claude Code plugin comes from its own list: `claude plugin marketplace add xns-cloud/xns-plugin`, then
+  `claude plugin install xns-relayer@xns`.
+- One tag puts the same version on npm, the GitLab and GitHub releases and the MCP Registry. A step that finds its
+  version already out leaves it as it is.
+
+### Fixed
+
+- On a Mac and on Windows, Docker is found when it was installed while the AI client was open.
+- On Windows, the sign-in page opens with its whole address. It was cut at the first `&`.
+- On Windows, a sign-in that isn't finished after two minutes gives its link, for when no browser opened.
+- A Docker error with no advice of its own is shown in Docker's words. It was reported as Docker not running.
+- `check_prerequisites` calls a port in use only when it is, and gives the system's error code when it can't check one.
+- `check_prerequisites` passes the monitoring containers of a Relayer installed in a folder not named `xns-relayer`.
+  It took them for another project's. When the Relayer itself is removed, it gives the folder to install into.
+- `install_relayer` names the port when Docker Desktop can't open it, on Windows too, and the container whose name the
+  Relayer needs. A disk that fills up during the download is no longer reported as a network failure.
+- The steps to replace a Relayer that is in a folder other than the default one name that folder, and the command that
+  makes it yours when you can't write there. Without it, the next install stopped on that Relayer's Docker network, with
+  no reason given; that failure now has its own sentence.
+- `install_relayer` says so when `bind_address` isn't an address of this machine.
+- An install into the folder of an earlier Relayer saves that Relayer's `.env` and `docker-compose.yml` as `.bak` files
+  before it writes new ones. It wrote over them, and the owner's alert and mail settings were gone. It also keeps the
+  `BIND_ADDRESS` that was there, so a Relayer open on one address doesn't open on all of them.
+
 ## [0.24.1] — 2026-12-31
 
 ### Changed

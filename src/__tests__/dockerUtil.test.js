@@ -1,6 +1,6 @@
 'use strict';
 
-const { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure } = require('../lib/dockerUtil');
+const { createDockerUtil, parseDockerEndpoint, redactEndpoint, classifyDockerFailure, dockerErrorLine } = require('../lib/dockerUtil');
 
 describe('parseDockerEndpoint', () => {
     test.each([
@@ -127,8 +127,16 @@ describe('dockerUtil.findContainer', () => {
             name: 'xns-relayer',
             status: 'Up 3 days',
             image: 'releases.xns.tech/xns-relayer:alpha-latest',
+            folder: null,
             running: true,
         });
+    });
+
+    test('a container Compose made → the folder of its compose file', async () => {
+        const { util, execFile } = utilWithPsOutput('xns-relayer\tUp 3 days\treleases.xns.tech/xns-relayer:latest\t/home/ana/my relay\n');
+
+        expect((await util.findContainer('xns-relayer')).folder).toBe('/home/ana/my relay');
+        expect(execFile.mock.calls[0][1].join(' ')).toContain('{{.Label "com.docker.compose.project.working_dir"}}');
     });
 
     test('stopped container → found with running: false', async () => {
@@ -177,6 +185,11 @@ async function rejectionOf(promise) {
     throw new Error('expected the docker call to reject');
 }
 
+// What Docker Desktop passes on when Windows refuses a port.
+const WINDOWS_IN_USE = 'exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.';
+const WINDOWS_RESERVED = 'exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: An attempt was made to access a socket in a way forbidden by its access permissions.';
+const NAME_TAKEN = 'Error response from daemon: Conflict. The container name "/prometheus" is already in use by container "4c1e0f6b2a". You have to remove (or rename) that container to be able to reuse that name.';
+
 describe('classifyDockerFailure', () => {
     test.each([
         ['permission_denied', 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.47/info": dial unix /var/run/docker.sock: connect: permission denied'],
@@ -190,6 +203,14 @@ describe('classifyDockerFailure', () => {
         ['pull_refused', 'Error response from daemon: Head "https://releases.xns.tech/v2/xns-relayer/manifests/release-latest": unauthorized'],
         ['port_in_use', 'Error response from daemon: driver failed programming external connectivity on endpoint xns-relayer (0f3c): Bind for 0.0.0.0:8888 failed: port is already allocated'],
         ['port_in_use', 'Error response from daemon: failed to bind host port for 0.0.0.0:9000:172.18.0.2:9000/tcp: address already in use'],
+        ['port_in_use', 'Error response from daemon: Ports are not available: exposing port TCP 0.0.0.0:9000 -> 0.0.0.0:0: listen tcp 0.0.0.0:9000: bind: address already in use'],
+        ['port_in_use', `Error response from daemon: Ports are not available: ${WINDOWS_IN_USE}`],
+        ['port_refused', `Error response from daemon: Ports are not available: ${WINDOWS_RESERVED}`],
+        ['name_taken', NAME_TAKEN],
+        ['network_taken', 'failed to create network xns-relayer_default: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space'],
+        ['address_missing', 'Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint xns-relayer (bbe8e92dc831): failed to bind host port 10.9.9.9:8888/tcp: cannot assign requested address'],
+        ['address_missing', "Error response from daemon: Ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: can't assign requested address"],
+        ['address_missing', 'Error response from daemon: Ports are not available: exposing port TCP 10.9.9.9:8888 -> 127.0.0.1:0: listen tcp 10.9.9.9:8888: bind: The requested address is not valid in its context.'],
     ])('stderr → %s', async (key, stderr) => {
         const err = await rejectionOf(rejectingUtil(stderr).composeUp('/opt/xns-relayer/docker-compose.yml'));
         expect(classifyDockerFailure(err)?.key).toBe(key);
@@ -203,6 +224,14 @@ describe('classifyDockerFailure', () => {
         expect(classifyDockerFailure(err8888)).toEqual({ key: 'port_in_use', port: 8888 });
         expect(classifyDockerFailure(err9000)).toEqual({ key: 'port_in_use', port: 9000 });
         expect(classifyDockerFailure(errV6)).toEqual({ key: 'port_in_use', port: 18888 });
+    });
+
+    test('a port Windows reserved carries its number, a taken name its container', async () => {
+        const refused = await rejectionOf(rejectingUtil(`Ports are not available: ${WINDOWS_RESERVED}`).composeUp('/x/docker-compose.yml'));
+        const taken = await rejectionOf(rejectingUtil(NAME_TAKEN).composeUp('/x/docker-compose.yml'));
+
+        expect(classifyDockerFailure(refused)).toEqual({ key: 'port_refused', port: 9000 });
+        expect(classifyDockerFailure(taken)).toEqual({ key: 'name_taken', container: 'prometheus' });
     });
 
     // M-44: a pull failure that mentions a port is still a pull failure.
@@ -242,6 +271,21 @@ describe('classifyDockerFailure', () => {
         ['undefined error', undefined],
     ])('%s → null', (_label, err) => {
         expect(classifyDockerFailure(err)).toBeNull();
+    });
+});
+
+describe('dockerErrorLine', () => {
+    test.each([
+        ['the first error line', { stderr: '\nError response from daemon: client version 1.54 is too new.\nSee docker --help\n' }, 'Error response from daemon: client version 1.54 is too new.'],
+        ['not a warning above it', { stderr: 'WARNING: Error loading config file\nError response from daemon: broken\n' }, 'Error response from daemon: broken'],
+        ['a warning when there is nothing else', { stderr: 'WARNING: Error loading config file\n' }, 'WARNING: Error loading config file'],
+        ['stdout when stderr is empty', { stderr: '', stdout: 'no engine here\n' }, 'no engine here'],
+        ['the message when Docker printed nothing', { stderr: '', stdout: '' }, 'docker info failed'],
+        ['no password of an endpoint', { stderr: 'error during connect: Get "http://ana:s3cret@box.lan:2375/v1.51/info": EOF' }, 'error during connect: Get "http://ana:***@box.lan:2375/v1.51/info": EOF'],
+        ['no ssh endpoint', { stderr: 'unable to resolve docker endpoint: ssh://ana@box.lan: no such host' }, 'unable to resolve docker endpoint: ssh ***'],
+        ['no ssh command', { stderr: 'error during connect: Get "http://docker.example.com/v1.51/info": command [ssh -l ana -- box.lan docker system dial-stdio] has exited with exit status 255' }, 'error during connect: Get "http://docker.example.com/v1.51/info": command [ssh ***'],
+    ])('%s', (_label, printed, expected) => {
+        expect(dockerErrorLine(Object.assign(new Error('docker info failed'), printed))).toBe(expected);
     });
 });
 
@@ -340,5 +384,62 @@ describe('dockerUtil.hasMuseToken', () => {
         ['timed out (killed, no output)', '', null],
     ])('%s → null', async (_label, stderr, code) => {
         expect(await rejectingUtil(stderr, { code }).hasMuseToken('xns-relayer')).toBeNull();
+    });
+});
+
+describe('the environment docker runs in', () => {
+    const optionsOf = async (setup, run) => {
+        const execFile = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
+        await run(createDockerUtil({ execFile, ...setup }));
+        expect(execFile).toHaveBeenCalledTimes(1);
+        return execFile.mock.calls[0][2];
+    };
+    const COMPOSE = 'docker-compose.yml';
+
+    describe('on a Mac', () => {
+        const mac = { platform: 'darwin', homedir: '/Users/ana', env: { PATH: '/usr/bin:/bin', LANG: 'C' } };
+
+        test('PATH also has the folders Docker Desktop and Homebrew put docker in', async () => {
+            const { env } = await optionsOf(mac, (docker) => docker.docker(['info']));
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/Users/ana/.docker/bin', LANG: 'C' });
+        });
+
+        test('compose up has them too, beside its ports', async () => {
+            const { env, cwd } = await optionsOf(mac, (docker) => docker.composeUp(COMPOSE, { cwd: '/x', env: { PATH: '/usr/bin:/bin', UI_PORT: '18888' } }));
+            expect(env).toEqual({ PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/Users/ana/.docker/bin', UI_PORT: '18888' });
+            expect(cwd).toBe('/x');
+        });
+    });
+
+    describe('on Windows', () => {
+        const folders = {
+            LOCALAPPDATA: 'C:\\Users\\ana\\AppData\\Local',
+            ProgramFiles: 'C:\\Program Files',
+        };
+        const windows = { platform: 'win32', homedir: 'C:\\Users\\ana', env: { Path: 'C:\\Windows\\system32', ...folders } };
+        const added = 'C:\\Windows\\system32;C:\\Users\\ana\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin;C:\\Program Files\\Docker\\Docker\\resources\\bin';
+
+        test('the key keeps its spelling and its value, and gains both Docker Desktop folders', async () => {
+            const { env } = await optionsOf(windows, (docker) => docker.docker(['info']));
+            expect(env).toEqual({ Path: added, ...folders });
+        });
+
+        test('compose up has them too, beside its ports', async () => {
+            const { env } = await optionsOf(windows, (docker) => docker.composeUp(COMPOSE, { env: { ...windows.env, UI_PORT: '18888' } }));
+            expect(env).toEqual({ Path: added, ...folders, UI_PORT: '18888' });
+        });
+    });
+
+    describe('on Linux', () => {
+        const linux = { platform: 'linux', homedir: '/home/ana', env: { PATH: '/usr/bin:/bin' } };
+
+        test('docker is started with its time limit and nothing else', async () => {
+            expect(await optionsOf(linux, (docker) => docker.docker(['info']))).toEqual({ timeout: 120000 });
+        });
+
+        test('compose up keeps the environment it is given', async () => {
+            const env = { PATH: '/usr/bin:/bin', UI_PORT: '18888' };
+            expect(await optionsOf(linux, (docker) => docker.composeUp(COMPOSE, { cwd: '/x', env }))).toEqual({ timeout: 300000, cwd: '/x', env });
+        });
     });
 });

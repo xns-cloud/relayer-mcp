@@ -2,6 +2,10 @@
 
 const { z } = require('zod');
 
+// A folder with no files of an earlier install in it, and one beside it with the downloads.
+const nothingThere = async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); };
+const onlyDownloads = (text) => async (p) => (p.includes('xns-relayer-install-TEST') ? text : nothingThere());
+
 describe('install_relayer', () => {
     let server;
 
@@ -20,8 +24,9 @@ describe('install_relayer', () => {
     }
 
     // TP-30: uses execFile, no shell (security non-negotiable)
-    test('uses execFile for mkdir and curl, not exec/spawn', async () => {
+    test('uses execFile for curl and fs for the folder, not exec/spawn', async () => {
         const execFileCalls = [];
+        const fs = { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) };
         const fakeExecFile = jest.fn((cmd, args, opts, cb) => {
             execFileCalls.push({ cmd, args });
             cb(null, '', '');
@@ -29,6 +34,7 @@ describe('install_relayer', () => {
 
         const handler = registerWithOptions({
             execFile: fakeExecFile,
+            fs,
             dockerUtil: {
                 composeUp: jest.fn().mockResolvedValue({ stdout: '', stderr: '' }),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -40,20 +46,19 @@ describe('install_relayer', () => {
             install_path: '/tmp/test-install',
         });
 
-        // Verify mkdir was called via execFile
-        expect(execFileCalls[0].cmd).toBe('mkdir');
-        expect(execFileCalls[0].args).toContain('-p');
+        // The folder is made by Node itself: Windows has no mkdir program.
+        expect(fs.mkdir.mock.calls).toEqual([['/tmp/test-install', { recursive: true }]]);
 
-        // Verify curl was called via execFile
-        expect(execFileCalls[1].cmd).toBe('curl');
-        expect(execFileCalls[1].args).toContain('-fsS');
+        // Verify curl was called via execFile, and is the only program run
+        expect(execFileCalls.map((c) => c.cmd)).toEqual(['curl']);
+        expect(execFileCalls[0].args).toContain('-fsS');
     });
 
     // AC-12: confirms "containers starting"
     test('success → message says containers starting', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
-            fs: { writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockResolvedValue({ stdout: 'ok', stderr: '' }),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -77,6 +82,7 @@ describe('install_relayer', () => {
                 if (cmd === 'curl') return cb(new Error('download failed'));
                 cb(null, '', '');
             }),
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn(),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -98,6 +104,7 @@ describe('install_relayer', () => {
     test('docker compose failure → error', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockRejectedValue(new Error('compose failed')),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -122,8 +129,8 @@ describe('install_relayer', () => {
     const STAGE = require('path').join(require('os').tmpdir(), 'xns-relayer-install-TEST');
 
     // Per-path fake fs. A path reads what curl wrote there (see curlWritingInto)
-    // or, when nothing was written, `fetchedEnv` for a .env and DEFAULT_COMPOSE
-    // for a docker-compose.yml — the release files curl "downloaded".
+    // or, in the temporary folder when nothing was written, `fetchedEnv` for the .env
+    // and DEFAULT_COMPOSE for the docker-compose.yml: the release files curl "downloaded".
     // Any other path is ENOENT.
     // The publisher refuses to ship a release .env without this line.
     const RELEASE_PROFILE_LINE = 'COMPOSE_PROFILES=${RELAYER_AUDIT_MODE:-loki}\n';
@@ -135,13 +142,14 @@ describe('install_relayer', () => {
             writes,
             readFile: jest.fn(async (p) => {
                 if (p in writes) return writes[p];
-                if (p.endsWith('/.env')) return fetchedEnv;
-                if (p.endsWith('/docker-compose.yml')) return DEFAULT_COMPOSE;
+                if (p === `${STAGE}/.env`) return fetchedEnv;
+                if (p === `${STAGE}/docker-compose.yml`) return DEFAULT_COMPOSE;
                 throw Object.assign(new Error(`ENOENT: no such file, open '${p}'`), { code: 'ENOENT' });
             }),
             writeFile: jest.fn(async (p, data) => { writes[p] = data; }),
             chmod: jest.fn(async () => {}),
             mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+            mkdir: jest.fn(async () => {}),
             rm: jest.fn(async (dir) => {
                 for (const p of Object.keys(writes)) if (p.startsWith(`${dir}/`)) delete writes[p];
             }),
@@ -407,7 +415,7 @@ describe('install_relayer', () => {
 
     // A compose_url override downloads straight into the install folder, with no
     // temporary folder.
-    test('compose_url override → mkdir, then curl into the install folder, no temporary folder', async () => {
+    test('compose_url override → the folder, then curl into it, no temporary folder', async () => {
         const fs = fakeFs();
         const execFile = jest.fn((cmd, args, opts, cb) => cb(null, Buffer.from('services: {}\n'), ''));
         const handler = registerWithOptions({
@@ -418,8 +426,10 @@ describe('install_relayer', () => {
 
         const parsed = JSON.parse((await handler({ install_path: '/tmp/xns', compose_url: 'https://releases.xns.tech/c.yml' })).content[0].text);
 
-        expect(execFile.mock.calls.map((c) => c[0])).toEqual(['mkdir', 'curl']);
-        const curlArgs = execFile.mock.calls[1][1];
+        expect(execFile.mock.calls.map((c) => c[0])).toEqual(['curl']);
+        expect(fs.mkdir.mock.calls).toEqual([['/tmp/xns', { recursive: true }]]);
+        expect(fs.mkdir.mock.invocationCallOrder[0]).toBeLessThan(execFile.mock.invocationCallOrder[0]);
+        const curlArgs = execFile.mock.calls[0][1];
         expect(curlArgs).not.toContain('-o');
         expect(fs.writes['/tmp/xns/docker-compose.yml'].toString()).toBe('services: {}\n');
         expect(fs.mkdtemp).not.toHaveBeenCalled();
@@ -633,7 +643,7 @@ describe('install_relayer', () => {
     test('compose_url path → bind_address_applied says unknown', async () => {
         const handler = registerWithOptions({
             execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
-            fs: { writeFile: jest.fn(async () => {}) },
+            fs: { readFile: nothingThere, mkdir: jest.fn(async () => {}), writeFile: jest.fn(async () => {}) },
             dockerUtil: {
                 composeUp: jest.fn().mockResolvedValue({ stdout: '', stderr: '' }),
                 findContainer: jest.fn().mockResolvedValue(null),
@@ -725,7 +735,9 @@ describe('install_relayer', () => {
         expect(parsed.success).toBe(false);
         expect(parsed.error).toContain('fresh installs only');
         expect(parsed.error).toContain('alpha-latest');
-        expect(parsed.remediation).toContain('docker stop xns-relayer && docker rm xns-relayer');
+        // A clean stop first: rm -f kills a Relayer that may be writing.
+        expect(parsed.remediation).toMatch(/docker stop xns-relayer;.*docker rm xns-relayer /);
+        expect(parsed.remediation).not.toContain('rm -f');
         // Nothing was installed or started.
         expect(composeUp).not.toHaveBeenCalled();
         expect(fs.writeFile).not.toHaveBeenCalled();
@@ -816,10 +828,11 @@ describe('install_relayer', () => {
 
         function stubFs() {
             return {
-                readFile: jest.fn().mockResolvedValue('services: {}\nCOMPOSE_PROFILES=loki\n'),
+                readFile: jest.fn(onlyDownloads('services: {}\nCOMPOSE_PROFILES=loki\n')),
                 writeFile: jest.fn().mockResolvedValue(),
                 chmod: jest.fn().mockResolvedValue(),
                 mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+                mkdir: jest.fn(async () => {}),
                 rm: jest.fn().mockResolvedValue(),
             };
         }
@@ -836,16 +849,17 @@ describe('install_relayer', () => {
         }
 
         test('mkdir failure → fixed message to the client, raw error only in the server log', async () => {
-            const fs = stubFs();
-            const execFile = jest.fn((cmd, args, opts, cb) => cb(cmd === 'mkdir' ? new Error(RAW) : null, '', ''));
+            const fs = { ...stubFs(), mkdir: jest.fn().mockRejectedValue(new Error(RAW)) };
+            const execFile = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
             const handler = handlerWith({ execFile, fs });
             const result = await handler({ install_path: '/opt/xns-relayer' });
             const parsed = JSON.parse(result.content[0].text);
 
             expect(result.isError).toBe(true);
             // The folder is created after both downloads are checked.
-            expect(execFile.mock.calls.map((c) => c[0])).toEqual(['curl', 'curl', 'mkdir']);
-            expect(parsed.error).toBe('Relayer installation failed: Failed to create directory /opt/xns-relayer — check that the path is writable on this machine and no file sits at or along it');
+            expect(execFile.mock.calls.map((c) => c[0])).toEqual(['curl', 'curl']);
+            expect(fs.mkdir.mock.invocationCallOrder[0]).toBeGreaterThan(execFile.mock.invocationCallOrder[1]);
+            expect(parsed.error).toBe("Relayer installation failed: The folder /opt/xns-relayer can't be written to, so nothing was started. Run install_relayer again with install_path set to a folder you can write to that ends in xns-relayer.");
             expect(fs.writeFile).not.toHaveBeenCalled();
             expect(result.content[0].text).not.toContain('EACCES');
             expect(errSpy.mock.calls.flat().join(' ')).toContain(RAW);
@@ -916,13 +930,14 @@ describe('install_relayer', () => {
                 jest.spyOn(dockerUtil, 'composeUp');
                 jest.spyOn(dockerUtil, 'findContainer');
             }
-            const fs = { readFile, writeFile, chmod: jest.fn().mockResolvedValue(), mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`), rm: jest.fn().mockResolvedValue() };
+            const fs = { readFile, writeFile, chmod: jest.fn().mockResolvedValue(), mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`), mkdir: jest.fn(async () => {}), rm: jest.fn().mockResolvedValue() };
             const handler = registerWithOptions({ execFile: installExec, fs, dockerUtil });
-            return { handler, installExec, writeFile, readFile, dockerExec, dockerUtil };
+            return { handler, installExec, mkdir: fs.mkdir, writeFile, readFile, dockerExec, dockerUtil };
         }
 
-        function expectNothingHappened({ installExec, writeFile, dockerExec, dockerUtil }) {
-            expect(installExec).not.toHaveBeenCalled();          // no mkdir, no curl
+        function expectNothingHappened({ installExec, mkdir, writeFile, dockerExec, dockerUtil }) {
+            expect(installExec).not.toHaveBeenCalled();          // no curl
+            expect(mkdir).not.toHaveBeenCalled();                // no install folder
             expect(writeFile).not.toHaveBeenCalled();            // no compose or .env
             expect(dockerUtil.composeUp).not.toHaveBeenCalled();
             expect(dockerUtil.findContainer).not.toHaveBeenCalled();
@@ -1006,7 +1021,8 @@ describe('install_relayer', () => {
 
             expect(parsed.success).toBe(true);
             expect(result.isError).toBeUndefined();
-            expect(ctx.installExec.mock.calls.map((c) => c[0])).toEqual(['curl', 'curl', 'mkdir']);
+            expect(ctx.installExec.mock.calls.map((c) => c[0])).toEqual(['curl', 'curl']);
+            expect(ctx.mkdir.mock.calls).toEqual([['/opt/xns-relayer', { recursive: true }]]);
             expect(ctx.writeFile).toHaveBeenCalled();
             expect(ctx.dockerUtil.composeUp).toHaveBeenCalledTimes(1);
         });
@@ -1048,10 +1064,11 @@ describe('install_relayer', () => {
             const handler = registerWithOptions({
                 execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
                 fs: {
-                    readFile: jest.fn().mockResolvedValue('COMPOSE_PROFILES=loki\n'),
+                    readFile: jest.fn(onlyDownloads('COMPOSE_PROFILES=loki\n')),
                     writeFile: jest.fn().mockResolvedValue(),
                     chmod: jest.fn().mockResolvedValue(),
                     mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+                    mkdir: jest.fn(async () => {}),
                     rm: jest.fn().mockResolvedValue(),
                 },
                 dockerUtil: { composeUp, findContainer: jest.fn().mockResolvedValue(null) },

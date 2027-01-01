@@ -1,0 +1,7 @@
+{
+  "changelog": {
+    "file": "CHANGELOG.md",
+    "stampedHeading": "^## \\[(\\d+\\.\\d+\\.\\d+)\\] — \\d{4}-\\d{2}-\\d{2}$"
+  },
+  "unreleasedHeading": "## [Unreleased]"
+}

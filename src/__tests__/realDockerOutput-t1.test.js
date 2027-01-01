@@ -50,6 +50,8 @@ function checkPrerequisites({ answers, portFree = () => true, groupFile = 'docke
         httpClient: { get: jest.fn().mockResolvedValue({ status: 200, data: {} }), post: jest.fn() },
         checkPort: jest.fn(async (port) => portFree(port)),
         environmentProbe: () => ({ ephemeral: false, signals: [] }),
+        platform: 'linux',
+        canWrite: () => true,
         statfs: jest.fn(async () => ({ bavail: 500 * 10 ** 9, bsize: 1 })),
         userInfo,
         fs: { readFile: jest.fn(async () => groupFile) },
@@ -186,6 +188,7 @@ async function installFailure({ upStderr, infoStderr, uiPort, s3Port }) {
         writeFile: jest.fn(async () => {}),
         chmod: jest.fn(async () => {}),
         mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+        mkdir: jest.fn(async () => {}),
         rm: jest.fn(async () => {}),
     };
     const server = { registerTool: jest.fn() };
@@ -193,6 +196,7 @@ async function installFailure({ upStderr, infoStderr, uiPort, s3Port }) {
         execFile: jest.fn((cmd, args, opts, cb) => cb(null, '', '')),
         fs,
         dockerUtil: createDockerUtil({ execFile, env: {} }),
+        platform: 'linux',
     });
     const { schema, handler } = readRegistration(server);
     const args = { install_path: '/opt/xns-relayer' };

@@ -58,6 +58,8 @@ function managerWithFailingBrowser(listener, openedUrls) {
     });
 }
 
+const MINUTE = 60_000;
+
 // Short sign-in timeout, driven by fake timers so no test depends on real time.
 const SIGNIN_TIMEOUT_MS = 20;
 
@@ -348,5 +350,112 @@ describe('sign-in when the browser cannot be opened', () => {
         expect(parsed.success).toBe(false);
         expect(parsed.error).toContain(openedUrls[0]);
         expect(http.post).not.toHaveBeenCalled();
+    });
+});
+
+describe('sign-in on Windows, which does not say whether a browser opened', () => {
+    beforeEach(() => {
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    /** A tool's call for a token, with a browser opener that reports success. */
+    function signIn(platform) {
+        const listener = fakeListener();
+        const openedUrls = [];
+        const tokenMgr = createTokenManager({
+            acquireToken,
+            _tokenStateModule: memoryTokenState(),
+            oidcOptions: {
+                platform,
+                createServer: listener.createServer,
+                httpClient,
+                openBrowser: async (url) => { openedUrls.push(url); },
+            },
+        });
+        const answers = [];
+        const call = () => tokenMgr.ensureToken().then((token) => answers.push(token), (err) => answers.push(err));
+        call();
+        return { answers, call, tokenMgr, url: openedUrls[0], finish: () => callbackFor(openedUrls[0], listener.created[0].handler) };
+    }
+
+    test('two minutes without a sign-in → the call ends with the link, and the sign-in goes on', async () => {
+        const { answers, call, tokenMgr, url, finish } = signIn('win32');
+
+        await jest.advanceTimersByTimeAsync(2 * MINUTE - 1);
+        expect(answers).toEqual([]);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(answers).toHaveLength(1);
+        expect(answers[0].code).toBe('SIGNIN_LINK');
+        expect(answers[0].message.split('\n')[0]).toBe(`Sign-in to XNS isn't finished. Finish it in the browser, then call this tool again. If no browser opened, open this link in a browser on this machine: ${url}`);
+
+        finish();
+        await waitForToken(tokenMgr);
+        await call();
+        expect(answers[1]).toBe('signed-in-token');
+    });
+
+    test('the two minutes do not keep the server running', () => {
+        const timers = jest.spyOn(global, 'setTimeout');
+        signIn('win32');
+
+        const linkTimer = timers.mock.results[timers.mock.calls.findIndex(([, ms]) => ms === 2 * MINUTE)].value;
+
+        expect(linkTimer.hasRef()).toBe(false);
+        timers.mockRestore();
+    });
+
+    test.each([
+        ['signed in', '/callback?code=the-code'],
+        ['refused by the sign-in server', '/callback?error=access_denied'],
+    ])('%s before that → no timer is left', async (_label, answer) => {
+        const listener = fakeListener();
+        const onBrowserOpenFailed = jest.fn();
+        let state;
+        const done = acquireToken({
+            platform: 'win32', createServer: listener.createServer, httpClient, onBrowserOpenFailed,
+            openBrowser: async (url) => { state = new URL(url).searchParams.get('state'); },
+        }).catch(() => {});
+
+        listener.created[0].handler({ url: `${answer}&state=${state}` }, { writeHead: jest.fn(), end: jest.fn() });
+        await done;
+
+        expect(jest.getTimerCount()).toBe(0);
+        expect(onBrowserOpenFailed).not.toHaveBeenCalled();
+    });
+
+    test('a sign-in that times out sooner → no timer is left', async () => {
+        const done = acquireToken({
+            platform: 'win32', timeoutMs: MINUTE, createServer: fakeListener().createServer, httpClient, openBrowser: async () => {},
+        }).catch(() => {});
+
+        await jest.advanceTimersByTimeAsync(MINUTE);
+        await done;
+
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('an opener that fails gives its link once', async () => {
+        const onBrowserOpenFailed = jest.fn();
+        acquireToken({
+            platform: 'win32', createServer: fakeListener().createServer, httpClient, onBrowserOpenFailed,
+            openBrowser: async () => { throw new Error('spawn rundll32 ENOENT'); },
+        }).catch(() => {});
+
+        await jest.advanceTimersByTimeAsync(3 * MINUTE);
+
+        expect(onBrowserOpenFailed).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['linux', 'darwin'])('%s, where a failed opener says so → keeps waiting for the sign-in', async (platform) => {
+        const { answers } = signIn(platform);
+
+        await jest.advanceTimersByTimeAsync(3 * MINUTE);
+
+        expect(answers).toEqual([]);
     });
 });

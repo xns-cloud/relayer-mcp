@@ -7,7 +7,7 @@
  *
  * The four stops: a download fails, the release .env has no COMPOSE_PROFILES
  * line, a bind_address the release compose ignores, and a temporary folder
- * that cannot be created or read.
+ * that cannot be created, written or read.
  */
 
 const fs = require('fs');
@@ -32,19 +32,21 @@ const GOOD_ENV = 'COMPOSE_PROFILES=loki\n';
 const downloadFailed = (host, file) => `${PREFIX}The Relayer release files could not be downloaded from ${host} (the ${file} download failed), so nothing was installed. Check that this machine reaches https://${host}, then run install_relayer again.`;
 const incompleteEnv = (host, bugsUrl) => `${PREFIX}The release .env downloaded from ${host} has no COMPOSE_PROFILES line, so the download was cut short or the published release is incomplete, and nothing was installed. Run install_relayer again; if it stops here again, report it at ${bugsUrl}.`;
 const bindUnsupported = (value) => `${PREFIX}bind_address ${value} was requested, but the release compose file does not use BIND_ADDRESS on every published port, so the ports would be published on all interfaces. Nothing was installed. Run install_relayer again without bind_address, or pass compose_url pointing at a compose file whose ports use \${BIND_ADDRESS}.`;
-const tempFolder = (tmpDir) => `${PREFIX}The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
+const tempFolder = (tmpDir) => `${PREFIX}The release files could not be prepared on this machine: the temporary folder under ${tmpDir} could not be created, written or read. Nothing was installed. Check that the folder is writable and the disk is not full, then run install_relayer again.`;
 
 const rawError = (text, code) => Object.assign(new Error(text), { code });
 
 /**
  * A fake fs holding `files`, and a curl that writes each URL's body into the
  * path after `-o`, as `curl -fsSL -o <path> <url>` does. A URL in `failing`
- * errors like a 404 and writes nothing. `readFileFails` maps a path to the
+ * errors like a 404 and writes nothing; one in `unwritable` finds the disk full.
+ * `readFileFails` maps a path to the
  * error its read rejects with.
  */
 function build({
     bodies = { [CHANNEL_COMPOSE_URL]: GOOD_COMPOSE, [CHANNEL_ENV_URL]: GOOD_ENV },
     failing = [],
+    unwritable = [],
     files = {},
     readFileFails = {},
     mkdtempFails = null,
@@ -64,6 +66,7 @@ function build({
             if (mkdtempFails) throw mkdtempFails;
             return `${prefix}TEST`;
         }),
+        mkdir: jest.fn(async () => {}),
         rm: jest.fn(async (dir) => {
             if (rmFails) throw rmFails;
             for (const p of Object.keys(files)) if (p.startsWith(`${dir}/`)) delete files[p];
@@ -76,6 +79,7 @@ function build({
         const out = args[args.indexOf('-o') + 1];
         curlCalls.push({ url, out, args, timeout: opts && opts.timeout });
         if (failing.includes(url)) return cb(new Error(`curl: (22) The requested URL returned error: 404 ${url}`));
+        if (unwritable.includes(url)) return cb(rawError(`Command failed: curl ${url}\ncurl: (23) Failure writing output to destination`, 23));
         files[out] = bodies[url] ?? '';
         return cb(null, '', '');
     });
@@ -196,6 +200,8 @@ describe('install_relayer stops', () => {
     describe('a local step on the downloads fails → the temporary-folder stop, no raw OS text', () => {
         test.each([
             ['mkdtemp rejects', () => ({ mkdtempFails: rawError('EACCES: permission denied, mkdtemp', 'EACCES') }), 'EACCES: permission denied, mkdtemp'],
+            ['curl can\'t write the compose file', () => ({ unwritable: [CHANNEL_COMPOSE_URL] }), 'curl: (23) Failure writing output'],
+            ['curl can\'t write the .env', () => ({ unwritable: [CHANNEL_ENV_URL] }), 'curl: (23) Failure writing output'],
             ['the staged compose read rejects', () => ({ readFileFails: { [`${STAGE}/docker-compose.yml`]: rawError('EIO: i/o error, read', 'EIO') } }), 'EIO: i/o error, read'],
             ['the staged .env read rejects', () => ({ readFileFails: { [`${STAGE}/.env`]: rawError('EACCES: permission denied, open', 'EACCES') } }), 'EACCES: permission denied, open'],
         ])('%s', async (_label, opts, raw) => {
@@ -225,7 +231,7 @@ describe('install_relayer stops', () => {
             const { result } = await stop(ctx, args);
 
             expect(result.isError).toBe(true);
-            expect(ctx.execFile.mock.calls.filter((c) => c[0] === 'mkdir')).toEqual([]);
+            expect(ctx.fs.mkdir).not.toHaveBeenCalled();
             expect(ctx.fs.writeFile).not.toHaveBeenCalled();
             expect(ctx.fs.chmod).not.toHaveBeenCalled();
             expect(ctx.composeUp).not.toHaveBeenCalled();

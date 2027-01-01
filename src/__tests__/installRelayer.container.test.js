@@ -44,12 +44,13 @@ function build({ inContainer, infoFailure, containerProbed, socketExists, env = 
         writeFile: jest.fn(async () => {}),
         chmod: jest.fn(async () => {}),
         mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+        mkdir: jest.fn(async () => {}),
         rm: jest.fn(async () => {}),
     };
     const installExec = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
     const dockerUtil = createDockerUtil({ execFile: dockerExec, env: {} });
     const server = { registerTool: jest.fn() };
-    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil, inContainer, containerProbed, socketExists, env });
+    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil, inContainer, containerProbed, socketExists, env, platform: 'linux' });
     const { schema, handler } = readRegistration(server);
     const run = async () => {
         const result = await handler(z.object(schema).parse({ install_path: '/opt/xns-relayer' }));
@@ -101,13 +102,14 @@ describe('install_relayer in a container', () => {
             findContainer: jest.fn(),
         };
         // The same doubles build() uses: a regression must fail the assertions
-        // below, not run a real mkdir, curl or file write.
+        // below, not make a real folder, run a real curl or write a file.
         const installExec = jest.fn((cmd, args, opts, cb) => cb(null, '', ''));
         const fs = {
             readFile: jest.fn(async () => 'COMPOSE_PROFILES=loki\n'),
             writeFile: jest.fn(async () => {}),
             chmod: jest.fn(async () => {}),
             mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+            mkdir: jest.fn(async () => {}),
             rm: jest.fn(async () => {}),
         };
         const server = { registerTool: jest.fn() };

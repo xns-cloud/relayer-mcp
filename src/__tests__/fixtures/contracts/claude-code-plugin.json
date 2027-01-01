@@ -1,0 +1,24 @@
+{
+  "repo": "xns-cloud/xns-plugin",
+  "list": "xns",
+  "paste": {
+    "install": [
+      "claude plugin marketplace add xns-cloud/xns-plugin",
+      "claude plugin install xns-relayer@xns"
+    ],
+    "removeOldCopy": "claude plugin uninstall xns-relayer@xns-cloud",
+    "update": "claude plugin update xns-relayer@xns"
+  },
+  "packageText": {
+    "names": [
+      "xns-relayer@xns"
+    ],
+    "neverNames": [
+      "xns-storage@xns-cloud",
+      "xns-relayer@xns-cloud",
+      "xns@xns",
+      "xns-cloud/xns-storage-plugin"
+    ],
+    "exception": "paste.removeOldCopy may stand in the README"
+  }
+}

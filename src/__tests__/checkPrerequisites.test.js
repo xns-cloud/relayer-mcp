@@ -24,7 +24,7 @@ describe('check_prerequisites', () => {
     function registerWithOptions(opts) {
         const { readRegistration } = require('./helpers/mockRegistration');
         const register = require('../tools/checkPrerequisites');
-        register(server, { statfs: AMPLE_STATFS, platform: 'linux', procFs: NO_DOCKERD_PROC, ...opts });
+        register(server, { statfs: AMPLE_STATFS, platform: 'linux', canWrite: () => true, procFs: NO_DOCKERD_PROC, ...opts });
         const reg = readRegistration(server);
         registeredTools[reg.name] = reg.handler;
         return reg.handler;
@@ -582,7 +582,7 @@ describe('check_prerequisites', () => {
             const { readRegistration } = require('./helpers/mockRegistration');
             const register = require('../tools/checkPrerequisites');
             const fresh = { registerTool: jest.fn() };
-            register(fresh, { statfs: AMPLE_STATFS, platform: 'linux', procFs: NO_DOCKERD_PROC, ...opts });
+            register(fresh, { statfs: AMPLE_STATFS, platform: 'linux', canWrite: () => true, procFs: NO_DOCKERD_PROC, ...opts });
             return readRegistration(fresh).handler;
         }
 
@@ -966,6 +966,28 @@ describe('check_prerequisites', () => {
                 expect(parsed.success).toBe(true);
             });
 
+            // Compose names the project after the install folder.
+            test.each([
+                ['the Relayer in project relay → its own two pass', { 'xns-relayer': 'relay', prometheus: 'relay', alertmanager: 'relay' }, []],
+                ['the Relayer in project relay → another project\'s fails', { 'xns-relayer': 'relay', prometheus: 'relay', alertmanager: 'monitoring' }, ['fixed_container_names']],
+                ['a Relayer of no project → those of xns-relayer pass', { 'xns-relayer': '', prometheus: 'xns-relayer', alertmanager: 'xns-relayer' }, []],
+            ])('%s', async (_label, projects, expected) => {
+                const { parsed } = await run(build({ projects }));
+
+                expect(failed(parsed).map((f) => f.name)).toEqual(expected);
+            });
+
+            // The steps to replace a Relayer remove xns-relayer and leave these two.
+            test('xns-relayer is removed, its two are left → they may be its own, and the folder to pass', async () => {
+                const { parsed } = await run(build({ projects: { prometheus: 'relay', alertmanager: 'relay' } }));
+
+                expect(check(parsed, 'fixed_container_names')).toMatchObject({
+                    passed: false,
+                    detail: 'prometheus and alertmanager already exist, from the Compose project relay; the Relayer needs those names',
+                    remediation: 'If you installed a Relayer in a folder named relay, these are its own: pass that folder to install_relayer as install_path. If not, rename each one (docker rename prometheus prometheus-old), then re-run check_prerequisites.',
+                });
+            });
+
             test('no such containers → passes', async () => {
                 const { parsed } = await run(build());
 
@@ -1066,6 +1088,8 @@ describe('check_prerequisites', () => {
 
                 expect(check(parsed, 'port_8888').passed).toBe(false);
                 expect(check(parsed, 'port_9000').passed).toBe(true);
+                // A clean stop first: rm -f kills a Relayer that may be writing.
+                expect(check(parsed, 'existing_install').remediation).toContain('docker stop xns-relayer, then docker rm xns-relayer');
             });
 
             // CONTRACT-1: the release compose publishes 9443 as well.

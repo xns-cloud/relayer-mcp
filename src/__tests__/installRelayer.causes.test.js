@@ -77,17 +77,19 @@ function build({ infoStderr = null, composeStderr = null, installPath = '/opt/xn
     const fs = {
         readFile: jest.fn(async (p) => {
             if (p in store) return store[p];
+            if (!p.includes('xns-relayer-install-TEST')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
             if (p.endsWith('.env')) return 'COMPOSE_PROFILES=${RELAYER_AUDIT_MODE:-loki}\n';
             return 'services: {}\n';
         }),
         writeFile: jest.fn(async (p, data) => { store[p] = data; }),
         chmod: jest.fn(async () => {}),
         mkdtemp: jest.fn(async (prefix) => `${prefix}TEST`),
+        mkdir: jest.fn(async () => {}),
         rm: jest.fn(async () => {}),
     };
     const dockerUtil = createDockerUtil({ execFile: dockerExec, env: {} });
     const server = { registerTool: jest.fn() };
-    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil });
+    require('../tools/installRelayer')(server, { execFile: installExec, fs, dockerUtil, platform: 'linux' });
     const { schema, handler } = readRegistration(server);
     const args = { install_path: installPath };
     if (uiPort) args.ui_port = uiPort;
@@ -219,12 +221,15 @@ describe('install_relayer failure causes (AC-24, TP-30)', () => {
         expect(parsed.error).toContain('docker rm -f xns-relayer');
     });
 
-    test('docker info failing for another reason → the install continues as before', async () => {
-        const { parsed, dockerExec } = await errorFor({ infoStderr: STDERR.daemonStopped, composeStderr: STDERR.daemonStopped });
+    test('docker info failing for another reason → stops there, nothing written or started', async () => {
+        const { parsed, dockerExec, installExec, fs } = await errorFor({ infoStderr: STDERR.daemonStopped, composeStderr: STDERR.daemonStopped });
 
-        // It reached compose up (and failed there with the daemon cause).
-        expect(dockerExec.mock.calls.map((c) => c[1][0])).toContain('compose');
         expect(parsed.error).toContain('sudo systemctl start docker');
+        expect(dockerExec.mock.calls.map((c) => c[1][0])).not.toContain('compose');
+        expect(installExec).not.toHaveBeenCalled();
+        expect(fs.mkdtemp).not.toHaveBeenCalled();
+        expect(fs.mkdir).not.toHaveBeenCalled();
+        expect(fs.writeFile).not.toHaveBeenCalled();
     });
 
     test('unmatched failure → exactly today\'s generic line', async () => {

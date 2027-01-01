@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { createRequire } = require('module');
 const { loadConfig } = require('../../hosted/config');
 
 const root = path.resolve(__dirname, '..', '..', '..');
@@ -17,10 +18,10 @@ describe('hosted code stays out of the published packages', () => {
         }
     });
 
-    test('the MCPB bundle excludes src/hosted and the hosted Dockerfile', () => {
+    // The bundle is packed from the whole folder, so each folder it must not carry is listed.
+    test('the MCPB bundle excludes src/hosted, the hosted Dockerfile and the release and trial scripts', () => {
         const lines = read('.mcpbignore').split('\n').map((line) => line.trim());
-        expect(lines).toContain('src/hosted/');
-        expect(lines).toContain('Dockerfile.hosted');
+        expect(lines).toEqual(expect.arrayContaining(['src/hosted/', 'Dockerfile.hosted', 'hosted/', 'ci/', 'scripts/']));
     });
 
     test('no shipped file loads the hosted code', () => {
@@ -71,6 +72,29 @@ describe('hosted code stays out of the published packages', () => {
         expect(dockerfile).toMatch(/^USER node$/m);
         expect(dockerfile).toMatch(/^ENV PORT=8080$/m);
         expect(dockerfile).toMatch(/ENTRYPOINT \["node", "src\/hosted\/index.js"\]/);
+    });
+
+    test('the hosted image holds every file its entry loads', () => {
+        const inImage = read('Dockerfile.hosted').match(/^COPY .+$/gm).flatMap((line) => {
+            const sources = line.split(/\s+/).slice(1);
+            const to = sources.pop();
+            return sources.map((from) => path.join(to, to.endsWith('/') ? path.basename(from) : ''));
+        });
+        const loaded = new Set();
+        const follow = (file) => {
+            if (loaded.has(file)) return;
+            loaded.add(file);
+            if (path.extname(file) !== '.js') return;
+            const { resolve } = createRequire(path.join(root, file));
+            for (const [, request] of read(file).matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+                follow(path.relative(root, resolve(request)));
+            }
+        };
+        follow('src/hosted/index.js');
+
+        expect([...loaded]).toEqual(expect.arrayContaining(['package.json', 'src/hosted/app.js', 'src/lib/nodeVersion.js']));
+        const isInImage = (file) => inImage.some((copied) => file === copied || file.startsWith(copied + path.sep));
+        expect([...loaded].filter((file) => !isInImage(file))).toEqual([]);
     });
 
     test('the vendored files match the checksums in SOURCES.md', () => {

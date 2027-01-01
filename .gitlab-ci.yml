@@ -1,10 +1,16 @@
-# relayer-mcp CI — test on MRs/main, publish to npm AND the official MCP
-# Registry on version tags.
+# relayer-mcp CI — test on MRs/main; on a version tag, ship that version to npm,
+# the official MCP Registry, a GitLab release and a GitHub Release.
 #
 # Ongoing release model: the ONLY publish trigger is a human pushing a vX.Y.Z
 # tag (agents never tag, never publish — see GitLab MR Boundaries). The tag
 # must match package.json's version, which lands via normal MR review.
-# One tag ships both registries; there is no manual follow-up step.
+# One tag ships all four, in this order:
+#   test → bundle → publish (npm) → mcp-registry → release (GitLab) → github-release
+# Each step waits for the ones before it, and the desktop file is built before
+# anything is published. The GitHub Release itself is made by a workflow on
+# GitHub, .github/workflows/github-release.yml, which the mirrored tag starts;
+# github-release checks it. The one job left over, connector-registry, is
+# started by hand (step 6 below).
 #
 # Publishing uses npm TRUSTED PUBLISHING (OIDC) — no npm token exists anywhere,
 # nothing expires, nothing rotates. GitLab mints a short-lived id_token per job
@@ -21,16 +27,39 @@
 # The publish job requires GitLab.com hosted runners to be enabled for the project
 # (self-hosted runners are not yet supported by npm trusted publishing).
 # Hosted runners are kept OFF between releases. Release steps:
-#   1. Turn them on:  Settings → CI/CD → Runners → "Enable instance runners for this project"
+#   1. On GitHub, see that the "Mac and Windows" workflow is green for the commit to tag:
+#      https://github.com/xns-cloud/relayer-mcp/actions/workflows/mac-windows.yml
+#   2. Turn hosted runners on:  Settings → CI/CD → Runners → "Enable instance runners for this project"
 #      (API: PUT projects/:id shared_runners_enabled=true).
-#   2. Push the vX.Y.Z tag from an account that has passed GitLab identity verification;
+#   3. Push the vX.Y.Z tag from an account that has passed GitLab identity verification;
 #      while hosted runners are on, pipelines from unverified accounts are refused.
-#   3. When the tag pipeline finishes, turn them off again (shared_runners_enabled=false).
+#   4. Wait for the pipeline. The "GitHub Release" workflow starts when the tag reaches GitHub
+#      and waits there, up to 330 minutes, for npm, the registry and the GitLab release. Then it
+#      copies the desktop file to a GitHub Release. github-release waits up to 30 minutes for
+#      that and compares both files with the one built here.
+#   5. When github-release has passed, turn hosted runners off again (shared_runners_enabled=false).
+#   6. connector-registry stays waiting, and the pipeline shows as passed all the same. Start it
+#      by hand when https://mcp.xns.tech/mcp answers with this version: the registry's readers go
+#      to that address as soon as it is listed. It needs no hosted runner.
+#
+# A job failed? Run it again, from the top down. A step whose work is done ends green:
+#   test, bundle            nothing is out yet
+#   publish, mcp-registry   a version that did arrive ends green
+#   release                 a release that did arrive ends green. A missing file link is added, and one
+#                           to another address is changed to the file built here
+#   the run on GitHub       press "Run workflow" there with the tag. It goes on with the same draft,
+#                           or ends green when both files there are the one built here
+#   github-release          its message names what to do on GitHub first
+#   connector-registry      a version that is already listed ends green
+# When a release script itself is at fault, fix it on main and run it by hand from there, for the
+# tag that is out. The version stays the same:
+#   BUNDLE_JOB_ID=<id of the tag's bundle job>  node ci/gitlabRelease.js vX.Y.Z   (signs in with GITLAB_TOKEN)
+#   node ci/githubRelease.js vX.Y.Z                                               (signs in with GITHUB_TOKEN)
 #
 # The MCP Registry has no OIDC path for domain namespaces — `tech.xns` is a
 # reverse-DNS name, so it authenticates by signing a challenge with the private
 # key whose public half is served at https://xns.tech/.well-known/mcp-registry-auth.
-# That is why this one job needs a stored secret and the npm job does not.
+# That is why the two registry jobs need a stored secret and the npm job does not.
 
 default:
   tags: [scp-runner]
@@ -41,6 +70,30 @@ stages:
   - publish
   - registry
   - release
+  - github
+  - connector
+
+# The registry's publisher, pinned by version AND by content digest, then verified
+# before anything is extracted or run. A version tag alone is not a guarantee — GitHub
+# release assets can be replaced in place, and this binary is executed in a job where
+# MCP_REGISTRY_KEY is in scope. Bumping the CLI means changing both values.
+# Bounded: a stalled download at release time should fail in minutes with a clear
+# cause, not hang until the job timeout. Retries cover transient GitHub blips; the
+# checksum is what covers the bytes.
+.publisher-version: &publisher-version
+  MCP_PUBLISHER_VERSION: "1.8.1"
+  # sha256 of mcp-publisher_linux_amd64.tar.gz at the version above.
+  MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
+
+.install-publisher: &install-publisher
+  - |
+    if [ -z "${MCP_REGISTRY_KEY}" ]; then
+      echo "MCP_REGISTRY_KEY is not set — see PUBLISHING.md. Aborting."
+      exit 1
+    fi
+  - curl -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 --retry-connrefused -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+  - echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+  - tar xzf mcp-publisher.tar.gz mcp-publisher
 
 test:
   stage: test
@@ -72,9 +125,11 @@ bundle:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
   script:
-    # manifest.json is a fourth copy of the version (package.json, server.json
-    # and package-lock.json are the others). A unit test pins them to each other;
-    # this re-checks against the TAG so the job stands alone when retried.
+    # First of all, because every later job waits for this one: a commit whose change
+    # log is not stamped for this tag publishes nothing.
+    - node ci/releaseState.js ready "${CI_COMMIT_TAG}"
+    # manifest.json carries a copy of the version. A unit test pins the copies to each
+    # other; this re-checks against the TAG so the job stands alone when retried.
     - MANIFEST_VERSION=$(node -p "require('./manifest.json').version")
     - |
       if [ "v${MANIFEST_VERSION}" != "${CI_COMMIT_TAG}" ]; then
@@ -114,10 +169,15 @@ bundle:
         }
         console.log("Bundle smoke test passed: " + tools.length + " tools, all annotated.");
       '
+    # The release job links the file by this job's id.
+    - echo "BUNDLE_JOB_ID=${CI_JOB_ID}" > bundle-job.env
   artifacts:
     name: "relayer-mcp-${CI_COMMIT_TAG}-mcpb"
     paths:
       - "relayer-mcp-*.mcpb"
+    reports:
+      dotenv: bundle-job.env
+    # The releases on GitLab and GitHub lead to this file, so it stays.
     expire_in: never
 
 publish:
@@ -125,7 +185,11 @@ publish:
   image: node:24   # trusted publishing needs npm >= 11.5.1 / Node >= 22.14
   # Hosted because npm refuses a publish with provenance from a self-hosted runner (E422).
   tags: [saas-linux-small-amd64]
-  needs: [test]
+  needs:
+    - test
+    # Waited for, not downloaded: npm cannot take a version back, so the desktop file has to work first.
+    - job: bundle
+      artifacts: false
   id_tokens:
     NPM_ID_TOKEN:
       aud: "npm:registry.npmjs.org"
@@ -143,6 +207,12 @@ publish:
         echo "Tag ${CI_COMMIT_TAG} does not match package.json version ${PKG_VERSION} — aborting."
         exit 1
       fi
+    - NPM_STATE=$(node ci/releaseState.js npm "${CI_COMMIT_TAG}")
+    - |
+      if [ "${NPM_STATE}" = present ]; then
+        echo "npm already has ${CI_COMMIT_TAG}; nothing to publish."
+        exit 0
+      fi
     - npm ci
     # prepublishOnly reruns the test suite as a last gate before the tarball ships.
     # No token, no .npmrc — npm exchanges NPM_ID_TOKEN with the registry (OIDC).
@@ -152,7 +222,7 @@ publish:
 # what MCP clients and directory aggregators read. Runs AFTER npm: the manifest
 # advertises an npm version, so that version must already exist on npm.
 # A failure here leaves npm correct and the registry one release behind — visible
-# as a red pipeline, recoverable by re-running this job alone.
+# as a red pipeline, recoverable by running this job again and then the ones after it.
 mcp-registry:
   stage: registry
   image: node:24
@@ -169,21 +239,13 @@ mcp-registry:
         echo "Tag ${CI_COMMIT_TAG} does not match server.json version ${SRV_VERSION} — aborting."
         exit 1
       fi
+    - ENTRY_STATE=$(node ci/releaseState.js package-entry "${CI_COMMIT_TAG}")
     - |
-      if [ -z "${MCP_REGISTRY_KEY}" ]; then
-        echo "MCP_REGISTRY_KEY is not set — see PUBLISHING.md. Aborting."
-        exit 1
+      if [ "${ENTRY_STATE}" = present ]; then
+        echo "The registry already has ${CI_COMMIT_TAG} of the package; nothing to publish."
+        exit 0
       fi
-    # Pinned by version AND by content digest, then verified before anything is
-    # extracted or run. A version tag alone is not a guarantee — GitHub release
-    # assets can be replaced in place, and this binary is executed in a job where
-    # MCP_REGISTRY_KEY is in scope. Bumping the CLI means changing both values.
-    # Bounded: a stalled download at release time should fail in minutes with a
-    # clear cause, not hang until the job timeout. Retries cover transient GitHub
-    # blips; the checksum below is what covers the bytes.
-    - curl -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 --retry-connrefused -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
-    - echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
-    - tar xzf mcp-publisher.tar.gz mcp-publisher
+    - *install-publisher
     # The registry looks the version up on npm itself, and npm can take a minute
     # or more to serve a version the publish job just pushed (0.11.0 and 0.11.1
     # both failed here with "version ... was not found"). Retry only that
@@ -205,37 +267,60 @@ mcp-registry:
         sleep 30
       done
       [ "${published}" = 1 ]
-  variables:
-    MCP_PUBLISHER_VERSION: "1.8.1"
-    # sha256 of mcp-publisher_linux_amd64.tar.gz at the version above.
-    MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
+  variables: *publisher-version
 
 # Attaches the .mcpb to a GitLab release so there is one canonical, tag-pinned
 # artifact to submit and to link from docs. Without it the bundle exists only on
 # whichever laptop last ran `npm run bundle` — which is how you end up
 # submitting a build nobody can reproduce.
 #
-# Runs last: a release should not appear for a version that failed to reach npm
-# or the MCP Registry.
+# Runs after npm and the registry: a release should not appear for a version that
+# failed to reach them. BUNDLE_JOB_ID comes from the bundle job.
 release:
   stage: release
-  # release-cli was deprecated in GitLab 18.0 and is removed in 20.0; glab is the
-  # replacement. Pinned, not :latest — an unpinned release image means the tool
-  # that publishes our artifact can change under us between two tags.
-  # v1.58.0 is the version GitLab's migration note names, but it is gone from the
-  # registry; v1.114.0 is current.
-  image: registry.gitlab.com/gitlab-org/cli:v1.114.0
+  image: node:24
   needs: [bundle, publish, mcp-registry]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
   script:
-    - echo "Creating release ${CI_COMMIT_TAG} with the MCPB bundle attached."
-  release:
-    tag_name: "$CI_COMMIT_TAG"
-    name: "$CI_COMMIT_TAG"
-    description: "MCPB desktop-extension bundle for ${CI_COMMIT_TAG}. Install it in Claude Desktop; see CHANGELOG.md for what changed. npm: @xns-cloud/relayer-mcp@${CI_COMMIT_TAG}"
-    assets:
-      links:
-        - name: "relayer-mcp-${CI_COMMIT_TAG}.mcpb"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/relayer-mcp-${CI_COMMIT_TAG}.mcpb?job=bundle"
-          link_type: package
+    - node ci/gitlabRelease.js "${CI_COMMIT_TAG}"
+
+# Only reads. The GitHub Release is made on GitHub; this shows in one pipeline
+# whether the whole release is complete.
+github-release:
+  stage: github
+  image: node:24
+  needs: [release]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - node ci/checkGithubRelease.js "${CI_COMMIT_TAG}"
+
+# Lists the connector XNS runs at https://mcp.xns.tech/mcp, an entry of its own beside
+# the package's. Started by hand, and nothing waits for it: with allow_failure the
+# pipeline shows as passed while it waits.
+connector-registry:
+  stage: connector
+  image: node:24
+  needs: [release]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+      when: manual
+      allow_failure: true
+  script:
+    - ENTRY_VERSION=$(node -p "require('./hosted/server.json').version")
+    - |
+      if [ "v${ENTRY_VERSION}" != "${CI_COMMIT_TAG}" ]; then
+        echo "Tag ${CI_COMMIT_TAG} does not match hosted/server.json version ${ENTRY_VERSION} — aborting."
+        exit 1
+      fi
+    - ENTRY_STATE=$(node ci/releaseState.js connector-entry "${CI_COMMIT_TAG}")
+    - |
+      if [ "${ENTRY_STATE}" = present ]; then
+        echo "The registry already has ${CI_COMMIT_TAG} of the connector; nothing to publish."
+        exit 0
+      fi
+    - *install-publisher
+    - ./mcp-publisher login http --domain=xns.tech --private-key="${MCP_REGISTRY_KEY}"
+    - cd hosted && ../mcp-publisher publish
+  variables: *publisher-version

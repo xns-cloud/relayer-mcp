@@ -2,6 +2,8 @@
 
 const { checkNodeVersion, MIN_MAJOR } = require('../lib/nodeVersion');
 
+const LINUX = { platform: 'linux' };
+
 describe('checkNodeVersion', () => {
     test('Node 24+ → ok, no message', () => {
         for (const v of ['24.0.0', '24.15.0', '25.1.0']) {
@@ -14,7 +16,7 @@ describe('checkNodeVersion', () => {
     // Node 20 no longer gets security fixes, so 20 and 22 are refused too.
     test('Node 22 and Node 20 → fail with the Node 24 nvm steps', () => {
         for (const v of ['22.20.0', '20.19.0']) {
-            const result = checkNodeVersion(v);
+            const result = checkNodeVersion(v, LINUX);
             expect(result.ok).toBe(false);
             expect(result.message).toContain('Node.js 24 or newer');
             expect(result.message).toContain(`v${v}`);
@@ -30,7 +32,7 @@ describe('checkNodeVersion', () => {
     // Homelab feedback: Ubuntu's default apt repo ships Node 18 — the failure
     // message must hand the user the nvm install path, not a bare error.
     test('Node 18 → fails with nvm remediation', () => {
-        const result = checkNodeVersion('18.19.1');
+        const result = checkNodeVersion('18.19.1', LINUX);
 
         expect(result.ok).toBe(false);
         expect(result.major).toBe(18);

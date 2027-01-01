@@ -1,0 +1,57 @@
+{
+  "everySystem": {
+    "freeDiskBytes": 10000000000,
+    "ports": [
+      {
+        "port": 8888,
+        "for": "the dashboard",
+        "canMove": true
+      },
+      {
+        "port": 9000,
+        "for": "S3",
+        "canMove": true
+      },
+      {
+        "port": 9443,
+        "for": "S3 over https",
+        "canMove": false
+      }
+    ],
+    "node": {
+      "least": 24,
+      "claudeCode": true,
+      "otherClients": true,
+      "claudeDesktop": false
+    },
+    "git": {
+      "claudeCode": true,
+      "otherClients": false,
+      "claudeDesktop": false,
+      "why": "Claude Code fetches the list with it",
+      "linuxCommand": "installs git when Claude Code is there and git is not"
+    }
+  },
+  "systems": {
+    "macOS": {
+      "defaultFolder": "~/xns-relayer"
+    },
+    "Windows": {
+      "defaultFolder": "%USERPROFILE%\\xns-relayer"
+    },
+    "Linux": {
+      "defaultFolder": "/opt/xns-relayer where the user can write there, else ~/xns-relayer"
+    }
+  },
+  "folder": {
+    "input": "install_path",
+    "absent": "the system's default folder",
+    "notWritable": "one sentence that names the folder and asks for another; nothing is installed"
+  },
+  "dockerDesktop": {
+    "leftOutOfThePackagesCopy": [
+      "rslave on every mount",
+      "the /mnt:/mnt mount"
+    ]
+  }
+}
