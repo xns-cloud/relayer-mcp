@@ -1,17 +1,18 @@
-# Privacy — XNS Relayer MCP server
+# Privacy — XNS Relayer MCP server and XNS Cloud Storage connector
 
 **The canonical XNS privacy policy is <https://xns.tech/privacy-policy/>.** It governs your
 XNS account and the services this software talks to, and it takes precedence over anything
 here.
 
-This file is a product-specific supplement. It records what the MCP server itself does on
-your machine — facts about this codebase, not account-level terms. Every claim below is
-verifiable in the source.
+This file is a product-specific supplement, not account-level terms. It has two parts, one
+for each piece of software. The first is the XNS Relayer MCP server, the package that runs on
+your machine. The second, near the end, is the XNS Cloud Storage connector, which XNS runs for
+use in Claude. Every claim about the package is verifiable in the source.
 
 ## What this software is
 
-The XNS Relayer MCP server runs entirely on your own machine. It is a local process that an
-AI agent starts over stdio. No XNS service sits in the middle: nothing of ours observes your
+The XNS Relayer MCP server is a local process that an AI agent starts over stdio. It runs on
+your own machine and collects nothing. No XNS service sits in the middle: nothing of ours observes your
 conversation, your prompts, or the agent's tool calls.
 
 ## The server collects nothing
@@ -46,7 +47,8 @@ How XNS handles what those services receive is covered by the canonical policy a
   `~/.xns/credentials`, mode `0600`, on your machine, for your CLI to use.
 - **Relayer management requests carry no stored objects.** The tools that set up and manage
   the Relayer send it settings, claims and credentials, never your files.
-- **The file tools do pass object data through this process.** `get_object` returns an
+- **The file tools do pass object data through this process.** Files in your own storage go
+  between your machine and your own endpoint, not through XNS. `get_object` returns an
   object's text to the assistant in its reply (up to 1 MiB), and `put_object` reads the text
   or the local file you name and uploads it to your S3 endpoint. These requests are signed
   with your S3 keys and go to the endpoint you configured, not to XNS. `presign_url` makes
@@ -76,7 +78,7 @@ throwaway key after the test, pass or fail; if that deletion fails, the reply ca
 `cleanup_warning` and the key stays until you remove it. The `compose_url` of
 `install_relayer`, which is downloaded and run by Docker as root, is limited the same way
 plus `https://releases.xns.tech` and `file://` URLs; any other host is refused before
-anything is downloaded. Apart from those, the only public hosts contacted are the
+anything is downloaded. Apart from those, the only public hosts the package contacts are the
 three XNS services named above and, for the `prom/node-exporter` image that an install
 pulls, Docker Hub.
 
@@ -84,6 +86,18 @@ pulls, Docker Hub.
 
 Nothing runs in the background. Quitting the agent stops the server; uninstalling the
 extension removes it entirely.
+
+## The XNS Cloud Storage connector
+
+The connector is the server XNS runs at `https://mcp.xns.tech/mcp` for use in Claude. It is
+separate from the package above.
+
+- What you save in the sandbox passes through the connector to our demo server. The contents
+  are deleted when the sandbox ends: after 30 minutes without use, and after 2 hours at most.
+- File names can stay in access logs for 30 days.
+- Files in your own storage never touch the connector.
+- The connector's own log holds the time, the tool, a code derived from your account if you
+  signed in, the outcome and how long it took. It never holds file contents or names.
 
 ## Contact
 

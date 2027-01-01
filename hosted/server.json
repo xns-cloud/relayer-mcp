@@ -8,7 +8,7 @@
     "url": "https://github.com/xns-cloud/relayer-mcp",
     "source": "github"
   },
-  "version": "0.24.1",
+  "version": "0.25.0",
   "remotes": [
     {
       "type": "streamable-http",

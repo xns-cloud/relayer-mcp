@@ -15,7 +15,7 @@ function setupPage(cloud, localId = 'this_computer') {
         await new Promise((r) => { setTimeout(r, LOCAL_ANSWER_MS); });
         return bundle(params.arguments);
     } });
-    page.show({ structuredContent: { view: 'setup', account: { console: 'https://console.xns.tech' }, steps: [{ options: [
+    page.show({ structuredContent: { view: 'setup', account: {}, steps: [{ options: [
         { id: localId, where: 'The computer you are working on.', setupTarget: 'local' }, { where: 'A new cloud server.', setupTarget: 'cloud' },
     ] }] } });
     const [local, cloudButton] = page.buttons('Show me the steps');
@@ -57,10 +57,6 @@ test('the firewall note shows for a server, not for the person\'s own computer',
         await localAnswer();
         expect(page.byId('relayer-steps').textContent.includes('first close ports 8888 and 9000')).toBe(shown);
     }
-});
-
-test('the setup page has a button that opens the console', () => {
-    expect(setupPage().page.buttons('Open the XNS console')).toHaveLength(1);
 });
 
 test('the guide address is also shown as text, for a chat that never answers the request to open a link', async () => {

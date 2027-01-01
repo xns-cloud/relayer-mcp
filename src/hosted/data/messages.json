@@ -1,3 +1,10 @@
 {
-  "messages": []
+  "messages": [
+    {
+      "title": "Privacy policy update",
+      "text": "From the effective date of our privacy policy, a file you save in the connector's sandbox passes through the connector to our demo server. It is deleted when the sandbox ends: after 30 minutes without use, and after 2 hours at most. File names can stay in access logs for 30 days. Files in your own storage never touch the connector.",
+      "link": "https://xns.tech/privacy-policy",
+      "through": "2027-03-31"
+    }
+  ]
 }

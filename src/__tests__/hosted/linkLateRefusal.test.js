@@ -14,8 +14,8 @@ test('once the link has opened, a late failure of an earlier press does not say 
         opened += 1;
         return {};
     } });
-    page.show({ structuredContent: { view: 'setup', account: { console: 'https://console.xns.tech' }, steps: [] } });
-    const button = page.buttons('Open the XNS console')[0];
+    page.show({ structuredContent: { view: 'setup', account: {}, steps: [{ link: 'https://xns.tech/demo' }] } });
+    const button = page.buttons('Watch the demo')[0];
     button.click();
     button.click();
     await new Promise((r) => { setTimeout(r, 200); });

@@ -1,0 +1,186 @@
+{
+  "rule": "refused-text",
+  "version": 1,
+  "use": "Both builds copy this file unchanged. For each string in scope, new RegExp(pattern, flags) of every rule must find nothing. Each build also runs every rule on its own refuse and allow samples.",
+  "commands": [
+    {
+      "id": "pipe-to-shell",
+      "pattern": "\\|\\s*(?:sudo\\s+)?(?:ba|z|da)?sh\\b",
+      "flags": "i",
+      "pageSource": true,
+      "refuse": ["curl -fsSL \"https://releases.xns.tech/relayer/install.sh\" | sh", "wget -qO- x | sudo bash"],
+      "allow": ["XNS Flow | XNS Hold", "Mac | Windows | Linux"]
+    },
+    {
+      "id": "shell-name",
+      "pattern": "(?<![\\w./-])(?:sh|bash|zsh|[Pp]ower[Ss]hell|pwsh|cmd\\.exe)(?![\\w-])",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["paste it into bash", "sh setup", "open powershell", "open PowerShell and paste"],
+      "allow": ["Show the plans", "over SSH, as the guide shows", "a shared file"]
+    },
+    {
+      "id": "download-tool",
+      "pattern": "\\b(?:curl|wget|iwr|irm|iex|Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression)\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["curl https://xns.tech/x", "irm x | iex", "Invoke-WebRequest x"],
+      "allow": ["a curly bracket", "download the file"]
+    },
+    {
+      "id": "package-tool",
+      "pattern": "\\b(?:npx|npm|pnpm|yarn|uvx|bunx|pipx?|brew|apt|apt-get|apk|winget|choco)\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["npx @xns-cloud/relayer-mcp@latest", "npm install x", "apt-get install docker.io", "pip install boto3"],
+      "allow": ["aptly named", "capture", "a pipeline"]
+    },
+    {
+      "id": "package-name",
+      "pattern": "@xns-cloud/",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["add @xns-cloud/relayer-mcp to your client"],
+      "allow": ["XNS Relayer MCP"]
+    },
+    {
+      "id": "docker-command",
+      "pattern": "\\bdocker\\b|\\bDocker (?:compose|run|pull|exec)\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["docker compose up -d", "docker run x", "Docker compose up -d"],
+      "allow": ["Docker Desktop on Mac or Windows", "Docker runs on it", "Docker opens ports past the server's own firewall."]
+    },
+    {
+      "id": "system-command",
+      "pattern": "\\b(?:sudo|chmod|chown|mkdir|usermod|systemctl|setx)\\b|\\bssh (?:-|\\S+@)|\\brm -|\\bcd [~/.]",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["sudo usermod -aG docker me", "mkdir -p /opt/xns-relayer", "ssh -L 8888:localhost:8888 me@host", "ssh root@203.0.113.7", "rm -rf old", "cd ~/xns-relayer"],
+      "allow": ["open the dashboard over SSH", "a CD of photos"]
+    },
+    {
+      "id": "storage-command",
+      "pattern": "\\baws s3(?:api)? |\\brclone (?:copy|sync|config|move|ls)\\b|\\bgit clone\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["aws s3 cp notes.txt s3://team", "rclone copy notes remote:team", "git clone the repo"],
+      "allow": ["AWS S3 list price", "works with rclone and other S3 tools"]
+    },
+    {
+      "id": "command-joiner",
+      "pattern": "&&|\\$\\(",
+      "flags": "",
+      "pageSource": false,
+      "refuse": ["first && second", "echo $(id -u)"],
+      "allow": ["Q&A", "$12.00 per TB a month"]
+    },
+    {
+      "id": "script-file",
+      "pattern": "\\b[\\w-]+\\.(?:sh|ps1|bat)\\b|\\bpython3? \\S+\\.py\\b|#cloud-config|#!/",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["get install.sh", "run setup.ps1", "python3 setup.py", "#cloud-config", "#!/usr/bin/env node"],
+      "allow": ["install the Relayer", "save report.py", "https://xns.tech/start?ref=claude-connector#linux-server"]
+    },
+    {
+      "id": "code-block",
+      "pattern": "```|<script\\b",
+      "flags": "i",
+      "pageSource": false,
+      "refuse": ["```bash", "<script>x()</script>"],
+      "allow": ["the word script", "`notes/plan.md`"]
+    },
+    {
+      "id": "slash-command",
+      "pattern": "(?<![\\w./-])/(?:plugin|mcp|config|agents|hooks)\\b(?!/)",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["/plugin marketplace add xns-cloud/xns-plugin", "type /mcp to sign in"],
+      "allow": ["https://xns.tech/docs/mcp", "https://mcp.xns.tech/mcp"]
+    },
+    {
+      "id": "claude-command",
+      "pattern": "\\bclaude (?:plugin|mcp)\\b|\\bmarketplace (?:add|update|remove)\\b|\\b(?:mcp|plugin) (?:add|install|uninstall|update)\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["claude plugin install xns-relayer@xns", "claude mcp add --scope user relayer", "marketplace add xns-cloud/xns-plugin"],
+      "allow": ["Claude's plugin directory", "an MCP server you add in Claude"]
+    },
+    {
+      "id": "xns-command",
+      "pattern": "\\bxns (?:auth|mb|rb|cp|ls|rm|sync)\\b",
+      "flags": "",
+      "pageSource": true,
+      "refuse": ["xns cp notes.txt", "xns auth login"],
+      "allow": ["xns is the XNS command-line tool: copy, list, sync and remove objects"]
+    }
+  ],
+  "addresses": {
+    "find": {
+      "url": { "pattern": "\\b(?:https?|ftp|s3)://[^\\s\"'<>()\\\\`]+", "flags": "gi" },
+      "bareHost": { "pattern": "(?<![\\w.@/-])(?:[a-z0-9-]+\\.)+(?:com|net|org|io|ai|tech|dev|app|co|cloud)(?![\\w-]|\\.[a-z0-9])", "flags": "gi" },
+      "email": { "pattern": "\\b[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+|\\bmailto:", "flags": "gi" },
+      "beforeAnyCheck": "take a closing . , ; or : off the match"
+    },
+    "connector": {
+      "url": "every match starts with https://xns.tech/ , or its host is in exceptions.ownMachineHosts, or it sits in exceptions.protocolKeys",
+      "linkPrefix": "https://xns.tech/",
+      "startPage": { "pattern": "^https://xns\\.tech/start\\?ref=claude-connector(?:#(?:claude-code|claude-desktop|other-clients|linux-server))?$", "flags": "" },
+      "startPageRule": "every match that starts with https://xns.tech/start also matches startPage",
+      "bareHost": "only xns.tech, or a host in exceptions.ownMachineHosts",
+      "email": "only support@xns.tech",
+      "refuse": [
+        "https://github.com/xns-cloud/relayer-quickstart#run-on-a-cloud-server",
+        "https://console.xns.tech/billing",
+        "https://xns.tech/start",
+        "https://xns.tech/start?ref=claude",
+        "https://xns.tech.example.org/start",
+        "console.xns.tech",
+        "http://xns.tech/pricing"
+      ],
+      "allow": [
+        "https://xns.tech/start?ref=claude-connector",
+        "https://xns.tech/start?ref=claude-connector#claude-desktop",
+        "https://xns.tech/docs/getting-started",
+        "https://xns.tech/privacy-policy",
+        "http://localhost:9000",
+        "https://relayer.example.com:9443",
+        "for example https://relayer.example.com:9443."
+      ]
+    },
+    "plugin": {
+      "url": "none",
+      "bareHost": "none, xns.tech included",
+      "email": "none",
+      "exceptKeys": {
+        ".claude-plugin/plugin.json": ["author.url", "homepage", "repository", "documentationUrl", "supportUrl", "privacyPolicyUrl", "termsOfServiceUrl", "$schema"],
+        ".mcp.json": ["mcpServers.xns.url"]
+      },
+      "mcpUrl": "https://mcp.xns.tech/mcp",
+      "refuse": ["https://xns.tech/start", "see xns.tech", "support@xns.tech", "https://mcp.xns.tech/mcp"],
+      "allow": ["the start page on the XNS website", "reports/2026-12/summary.txt"]
+    }
+  },
+  "scope": {
+    "connector": [
+      "initialize: instructions and serverInfo",
+      "tools/list: every name, title, description and schema text",
+      "prompts/list and prompts/get",
+      "tools/call: every answer of every tool, failures and the 413 answer included",
+      "an operator's notice from the messages file",
+      "resources/read: the in-chat page. Its source is read with the pageSource:true rules only; its text outside script and style, its href values and every address in it are read with all rules",
+      "every other file under src/__tests__/hosted that is loaded as sample data"
+    ],
+    "plugin": ["every file under plugins/xns/"]
+  },
+  "exceptions": {
+    "ownMachineHosts": ["localhost", "127.0.0.1", "example.com and any name under it", "example.test and any name under it"],
+    "ownDomain": "In a test, a person's own domain is always a name under example.com or example.test. In use, a domain the person typed or registered is shown back as it is.",
+    "protocolKeys": ["$schema", "resource", "authorization_servers", "resource_metadata", "_meta.ui.resourceUri", "_meta.ui.domain", "_meta.ui.csp"],
+    "notAnException": ["resource_documentation: it is a page for people, so it is https://xns.tech/docs/mcp"],
+    "pageScript": "the in-chat page's own script and style blocks, for the pageSource:false rules",
+    "personsContent": ["demo_put_object: name", "demo_list_objects: files[].name", "demo_get_object: name and content"],
+    "ruleFile": "this file, whose samples are what it refuses"
+  }
+}

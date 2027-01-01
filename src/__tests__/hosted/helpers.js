@@ -48,6 +48,8 @@ function testConfig(overrides = {}) {
         jwksUrl: `${ISSUER}/protocol/openid-connect/certs`,
         clientId: CLIENT_ID,
         consoleBaseUrl: 'https://console.example.test',
+        demoAppUrl: 'https://demo.example.test',
+        demoChatSecret: crypto.randomBytes(24).toString('base64url'),
         docsUrl: 'https://docs.example.test/readme',
         ...overrides,
     };

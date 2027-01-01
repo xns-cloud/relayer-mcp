@@ -16,7 +16,7 @@ const REASONS = [
     },
     {
         title: 'Your data stays yours',
-        text: 'Your files go through a Relayer you run, your own S3 address, straight to the storage network. XNS runs no gateway that holds your files or your storage keys.',
+        text: 'Your files go through a Relayer you run, your own S3 address, straight to the storage network: files in your own storage never touch this connector.',
     },
     {
         title: 'Running in minutes',

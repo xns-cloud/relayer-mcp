@@ -225,11 +225,18 @@ describe('product words', () => {
         });
     });
 
-    test('no start page or desktop file before the release', () => {
+    test('the README links the start page where it installs, and the desktop file once, with no version or mark in either', () => {
         const readme = read('README.md');
+        const use = section(readme, '## Use with Claude');
+        const desktopFiles = readme.match(/https?:\/\/[^\s)>\]]*\.mcpb/g);
 
-        expect(readme).not.toContain(startPage.plain);
-        expect(readme).not.toContain(desktopFile.address);
+        expect(section(readme, '## Install')).toContain(`](${startPage.plain})`);
+        expect(use).toContain(`](${startPage.plain})`);
+        expect(subsection(use, '### Claude Desktop')).toContain(`](${desktopFile.address})`);
+        expect(desktopFiles).toEqual([desktopFile.address]);
+        // Every start-page address is the plain one: no mark, no tab.
+        expect(readme.match(/https:\/\/xns\.tech\/start[^\s)>\]]*/g)).toEqual([startPage.plain, startPage.plain]);
+        expect(readme).not.toContain('ref=');
     });
 
     // The query string marks downloads from this README; quoted so zsh does
@@ -259,7 +266,7 @@ describe('product words', () => {
             '| Claiming a Relayer to your account | The claim session and the installation\'s identity | `console.xns.tech` |',
             '| Reading or changing settings, host selection, backups | The setting values you ask to read or change | `console.xns.tech` |',
         ]);
-        expect(section(privacy, '## Network boundary').replace(/\n/g, ' ')).toContain('Apart from those, the only public hosts contacted are the three XNS services named above and, for the `prom/node-exporter` image that an install pulls, Docker Hub.');
+        expect(section(privacy, '## Network boundary').replace(/\n/g, ' ')).toContain('Apart from those, the only public hosts the package contacts are the three XNS services named above and, for the `prom/node-exporter` image that an install pulls, Docker Hub.');
         expect(privacy).not.toContain('there is no input that reaches a public Relayer');
         expect(readme).not.toContain('No tool can be pointed at a public Relayer');
         expect(privacy).not.toContain('are the three XNS services named above.');
