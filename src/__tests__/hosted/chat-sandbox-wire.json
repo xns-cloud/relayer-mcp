@@ -18,7 +18,8 @@
   },
   "limits": { "bodyBytes": 262144, "listedFiles": 500, "sandboxBytes": 8388608 },
   "fields": {
-    "replaced": "true when the id that was sent had ended or was never ours, so sandbox_id is a new, empty sandbox",
+    "replaced": "true when the id that was sent had ended or was never ours, so sandbox_id is a new sandbox",
+    "unknown_id": "true, beside replaced, when the id that was sent was never ours; left out otherwise",
     "onARefusal": "code always; sandbox_id and replaced as soon as they are known; a reader takes a missing replaced as false and a missing sandbox_id as none"
   },
   "exchanges": {
@@ -56,7 +57,11 @@
     },
     "unusableId": {
       "request": { "method": "GET", "name": null, "sandbox": "malformed" },
-      "response": { "status": 200, "body": { "files": [], "more": false, "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true } }
+      "response": { "status": 200, "body": { "files": [], "more": false, "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true, "unknown_id": true } }
+    },
+    "saveWithAnUnknownId": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": "nonsense", "bodyBase64": "IyBQbGFuCg==" },
+      "response": { "status": 200, "body": { "saved": true, "name": "notes/plan.md", "size": 7, "content_type": "text/plain", "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true, "unknown_id": true } }
     },
     "allInUse": {
       "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": null, "bodyBase64": "IyBQbGFuCg==" },

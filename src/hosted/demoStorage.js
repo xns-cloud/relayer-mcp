@@ -41,6 +41,11 @@ function parseObject(text) {
     }
 }
 
+function whatWasLost({ replaced, unknown_id: unknownId }) {
+    if (replaced !== true) return null;
+    return unknownId === true ? 'unknown_id' : 'ended';
+}
+
 /**
  * Two kinds of log line, for whoever watches the service: the sandbox can't be opened, with the
  * reason, at most once a minute; and the first time it works after a start or after that.
@@ -66,10 +71,10 @@ function createStateLog({ logEvent, now }) {
 /**
  * Saves, lists and reads files in a person's sandbox: one request to the demo server per call, no
  * redirect, 10 seconds. Every call resolves, whatever goes wrong, to
- * { situation, sandboxId, replaced, ...what the call returns }. The situation is `done`,
+ * { situation, sandboxId, lost, ...what the call returns }. The situation is `done`,
  * `name_taken`, `sandbox_full`, `all_in_use`, `cannot_open` or `unreachable`. `sandboxId` is the one
- * the demo server named, or null. `replaced` is true when the id that was sent had ended, so
- * `sandboxId` is a new sandbox.
+ * the demo server named, or null. `lost` says why that is not the sandbox whose id was sent:
+ * `ended`, or `unknown_id` when the demo server never gave that id. It is null when nothing was lost.
  *
  * @param {object} options
  * @param {string} options.appUrl       the demo server's origin
@@ -98,12 +103,12 @@ function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, 
         }
     }
 
-    function cannotOpen(reason, replaced = false) {
+    function cannotOpen(reason, lost = null) {
         state.cannotOpen(reason);
-        return { situation: 'cannot_open', sandboxId: null, replaced };
+        return { situation: 'cannot_open', sandboxId: null, lost };
     }
 
-    function unreachable(why, known = { sandboxId: null, replaced: false }) {
+    function unreachable(why, known = { sandboxId: null, lost: null }) {
         logFailure('sandbox_unreachable', new Error(why));
         return { situation: 'unreachable', ...known };
     }
@@ -118,12 +123,12 @@ function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, 
             return unreachable([err.cause?.code, err.name].find(isText));
         }
         const { status, body } = reply;
-        const known = { sandboxId: isText(body.sandbox_id) && USABLE_ID.test(body.sandbox_id) ? body.sandbox_id : null, replaced: body.replaced === true };
-        if (status === 403) return cannotOpen('secret_refused', known.replaced);
+        const known = { sandboxId: isText(body.sandbox_id) && USABLE_ID.test(body.sandbox_id) ? body.sandbox_id : null, lost: whatWasLost(body) };
+        if (status === 403) return cannotOpen('secret_refused', known.lost);
         // The demo server answers 401 when it has no chat path and takes this for a website visitor.
-        if (status === 401) return cannotOpen('no_chat_path', known.replaced);
-        if (status === 429 && body.code === 'demo_network_busy') return cannotOpen('network_busy', known.replaced);
-        if (status === 429 && body.code === 'demo_busy') return { situation: 'all_in_use', sandboxId: null, replaced: known.replaced };
+        if (status === 401) return cannotOpen('no_chat_path', known.lost);
+        if (status === 429 && body.code === 'demo_network_busy') return cannotOpen('network_busy', known.lost);
+        if (status === 429 && body.code === 'demo_busy') return { situation: 'all_in_use', sandboxId: null, lost: known.lost };
         if (status === 409 && action === 'save' && (body.code === 'name_taken' || body.code === 'sandbox_full')) return { situation: body.code, ...known };
         const result = status === 200 && known.sandboxId !== null && READERS[action](body);
         if (!result) return unreachable(`status ${status}`, known);

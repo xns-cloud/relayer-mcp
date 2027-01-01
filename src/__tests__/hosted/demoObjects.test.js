@@ -11,8 +11,8 @@ const { wire, startFakeDemoServer, answerFromWire, createKeepingAnswers } = requ
 const { A, B, unusable: UNUSABLE } = wire.sandboxId;
 const LASTING = 'This sandbox is temporary: its files are deleted when it ends. For storage that lasts, start at https://xns.tech/start?ref=claude-connector';
 const ENDED = 'That sandbox has ended and its files are gone.';
-const ENDED_EMPTY = `${ENDED} A new, empty one is open.`;
-const ENDED_SAVED = `${ENDED} This file is saved in a new one.`;
+const UNKNOWN = 'XNS has no sandbox with that sandbox_id.';
+const EARLIER = 'For files saved earlier, pass the sandbox_id of the answer that saved them.';
 const TOO_LARGE = 'That file is too large to try here. The limit is 256 KB a file.';
 const ALL_IN_USE = 'All the sandboxes are in use right now. Try again in a few minutes.';
 const CANNOT_OPEN = 'XNS can\'t open a sandbox right now. Try again later.';
@@ -154,9 +154,9 @@ describe('the sandbox tools', () => {
         expect(demo.requests).toEqual([]);
     });
 
-    test.each([[{}], [{ sandbox_id: '' }]])('a list and a read with no sandbox yet (%j) open none', async (id) => {
+    test.each([[{}], [{ sandbox_id: '' }]])('a list and a read with no sandbox id (%j) open none and say which id to pass', async (id) => {
         const { call, demo } = await start({ answer: createKeepingAnswers() });
-        const notice = 'No sandbox is open yet. Saving a file opens one.';
+        const notice = `No sandbox_id was passed. Saving a file opens a sandbox. ${EARLIER}`;
         expect(await call('demo_list_objects', id)).toEqual({
             isError: false, answer: { files: [], more: false, sandbox_id: null, lasting_storage: LASTING, notice },
         });
@@ -172,6 +172,7 @@ describe('the sandbox tools', () => {
     test.each([
         ['every sandbox is taken', allInUse.response, ALL_IN_USE, null],
         ['every sandbox is taken and the old one ended', allInUseAfterItEnded.response, `${ENDED} ${ALL_IN_USE}`, null],
+        ['every sandbox is taken and the id is not one of ours', { ...allInUse.response, body: { ...allInUse.response.body, replaced: true, unknown_id: true } }, `${UNKNOWN} ${ALL_IN_USE} ${EARLIER}`, null],
         ['a 429 with no code', { status: 429, body: 'Too Many Requests', headers: html }, UNREACHABLE, B],
         ['a proxy\'s 502 page', { status: 502, body: '<html><h1>Bad Gateway</h1></html>', headers: html }, UNREACHABLE, B],
         ['a redirect', { status: 302, body: '', headers: { Location: '/elsewhere' } }, UNREACHABLE, B],
@@ -288,6 +289,43 @@ describe('the sandbox tools', () => {
         for (const text of [...secrets, 'private-name', 'private-words', A]) expect(everything).not.toContain(text);
     });
 
+    const { list, read: found, readAfterItEnded, saveAfterItEnded } = wire.exchanges;
+    const save = ['demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' }];
+    const read = ['demo_get_object', { name: 'notes/plan.md' }];
+    const long = 'x'.repeat(MAX_ANSWER);
+    const longFile = { size: long.length, content_base64: Buffer.from(long).toString('base64') };
+    const TOO_LONG = 'This file is saved, but it is too long to show here.';
+
+    // Another call with the same old id may have opened the new sandbox and saved in it, so a new
+    // one is never called empty.
+    test.each([
+        ['a list', ['demo_list_objects', {}], { ...list.response.body, files: [] }, 'A new one is open.', { files: [] }],
+        ['a list with files in the new one', ['demo_list_objects', {}], list.response.body, 'A new one is open.', { files: list.response.body.files }],
+        ['a read of a file that is not there', read, readAfterItEnded.response.body, 'A new one is open.', { found: false }],
+        ['a read of a file that is in the new one', read, found.response.body, 'A new one is open.', { found: true, content: '# Plan\n' }],
+        ['a read of a file too long to show', read, { ...found.response.body, ...longFile }, `A new one is open. ${TOO_LONG}`, { found: true, size: MAX_ANSWER }],
+        ['a save', save, saveAfterItEnded.response.body, 'This file is saved in a new one.', { saved: true }],
+    ])('%s says whether the sandbox ended or the id is not one of ours', async (_, [tool, args], body, then, fields) => {
+        let unknown;
+        const { call } = await start({ answer: () => ({ status: 200, body: { ...body, sandbox_id: B, replaced: true, ...unknown } }) });
+        const answers = [];
+        for (unknown of [undefined, { unknown_id: true }]) answers.push(await call(tool, { ...args, sandbox_id: A }));
+        expect(answers.map(({ answer }) => answer.notice)).toEqual([`${ENDED} ${then}`, `${UNKNOWN} ${then} ${EARLIER}`]);
+        for (const { isError, answer } of answers) expect({ isError, answer }).toMatchObject({ isError: false, answer: { ...fields, sandbox_id: B } });
+    });
+
+    test('a save with an id the demo server never gave is saved in a new sandbox', async () => {
+        const { request } = wire.exchanges.saveWithAnUnknownId;
+        const { call } = await start();
+        expect(await call('demo_put_object', { name: request.name, content: '# Plan\n', sandbox_id: request.sandbox })).toEqual({
+            isError: false,
+            answer: {
+                saved: true, name: request.name, size: 7, content_type: 'text/plain', sandbox_id: B, lasting_storage: LASTING,
+                notice: `${UNKNOWN} This file is saved in a new one. ${EARLIER}`,
+            },
+        });
+    });
+
     const SHORTENED = `${A.slice(0, 12)}…`;
     const QUOTED = `\u201c${A}\u201d`;
     const BROKEN = `${A.slice(0, 12)}\n${A.slice(12)}`;
@@ -295,13 +333,17 @@ describe('the sandbox tools', () => {
 
     test.each([
         ['cut short', SHORTENED], ['in curly quotes', QUOTED], ['with a line feed inside', BROKEN], ['of 20 KB', LONG],
-    ])('a sandbox id %s opens a new sandbox and says so, and the next call uses the new id', async (_, badId) => {
+    ])('a sandbox id %s is not one of ours: a new sandbox opens, the answer says so, and the next call uses the new id', async (_, badId) => {
         const { call, demo } = await start({ answer: createKeepingAnswers() });
         const read = await call('demo_get_object', { name: 'a.txt', sandbox_id: badId });
         const listed = await call('demo_list_objects', { sandbox_id: badId });
         const saved = await call('demo_put_object', { name: 'a.txt', content: 'a', sandbox_id: badId });
         expect(demo.requests.map((request) => request.sandbox)).toEqual([UNUSABLE, UNUSABLE, UNUSABLE]);
-        expect([read, listed, saved].map(({ isError, answer }) => [isError, answer.notice])).toEqual([[false, ENDED_EMPTY], [false, ENDED_EMPTY], [false, ENDED_SAVED]]);
+        expect([read, listed, saved].map(({ isError, answer }) => [isError, answer.notice])).toEqual([
+            [false, `${UNKNOWN} A new one is open. ${EARLIER}`],
+            [false, `${UNKNOWN} A new one is open. ${EARLIER}`],
+            [false, `${UNKNOWN} This file is saved in a new one. ${EARLIER}`],
+        ]);
         expect(read.answer.found).toBe(false);
         expect(listed.answer.files).toEqual([]);
         expect(saved.answer.saved).toBe(true);

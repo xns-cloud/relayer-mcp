@@ -70,10 +70,10 @@ function createKeepingAnswers() {
         return id;
     };
     return ({ method, name, sandbox, contentType, body }) => {
-        const replaced = sandbox !== null && !sandboxes.has(sandbox);
-        const id = sandbox === null || replaced ? open() : sandbox;
+        const unknown = sandbox !== null && !sandboxes.has(sandbox);
+        const id = sandbox === null || unknown ? open() : sandbox;
         const files = sandboxes.get(id);
-        const known = { sandbox_id: id, replaced };
+        const known = { sandbox_id: id, replaced: unknown, ...(unknown ? { unknown_id: true } : {}) };
         if (method === 'PUT') {
             files.set(name, { body, contentType });
             return { status: 200, body: { ...shapes.firstSave, name, size: body.length, content_type: contentType, ...known } };

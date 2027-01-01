@@ -15,14 +15,19 @@ const MAX_NAME_SHOWN = 512;
 const MAX_ID_SHOWN = 64;
 
 const LASTING_STORAGE = 'This sandbox is temporary: its files are deleted when it ends. For storage that lasts, start at https://xns.tech/start?ref=claude-connector';
-const ENDED = 'That sandbox has ended and its files are gone.';
+const EARLIER_FILES = 'For files saved earlier, pass the sandbox_id of the answer that saved them.';
+// Why an answer is not about the sandbox whose id was passed.
+const LOST = Object.freeze({
+    ended: 'That sandbox has ended and its files are gone.',
+    unknown_id: 'XNS has no sandbox with that sandbox_id.',
+});
+const NEW_ONE = 'A new one is open.';
+const SAVED_IN_NEW_ONE = 'This file is saved in a new one.';
 const TOO_LARGE = 'That file is too large to try here. The limit is 256 KB a file.';
 const NOTICES = Object.freeze({
-    no_sandbox_yet: 'No sandbox is open yet. Saving a file opens one.',
+    no_sandbox_id: `No sandbox_id was passed. Saving a file opens a sandbox. ${EARLIER_FILES}`,
     file_not_found: 'This sandbox has no file with that name.',
     too_long_to_show: 'This file is saved, but it is too long to show here.',
-    ended: `${ENDED} A new, empty one is open.`,
-    ended_when_saved: `${ENDED} This file is saved in a new one.`,
     too_large: TOO_LARGE,
     bad_name: 'Use a plain file name or path, such as notes/plan.md.',
     bad_content: 'That content is not valid base64. Send it again, or send it as text.',
@@ -72,9 +77,10 @@ function answer(fields, sandboxId, notice, isError = false) {
     return isError ? { ...result, isError: true } : result;
 }
 
-// The notice of a failure, after the news that the old sandbox ended when it did.
-function failureNotice(situation, replaced) {
-    return replaced ? `${ENDED} ${NOTICES[situation]}` : NOTICES[situation];
+// A notice. When the sandbox that was asked for is lost, that comes first. With an id XNS never
+// gave, files saved earlier can still be there under another id, so how to reach them comes last.
+function withNews(lost, ...sentences) {
+    return [LOST[lost], ...sentences, lost === 'unknown_id' && EARLIER_FILES].filter(Boolean).join(' ');
 }
 
 const nameSchema = z.string().describe('File name or path, for example notes/plan.md.');
@@ -94,7 +100,7 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
         server.registerTool(name, { title, description, inputSchema, annotations: { ...annotations, title } }, async (args) => {
             const sandboxId = args.sandbox_id?.trim() || null;
             const sentId = sandboxId && sandboxId.slice(0, MAX_ID_SHOWN);
-            const fail = (situation, { id = sentId, replaced = false } = {}) => answer(failed(args), id, failureNotice(situation, replaced), true);
+            const fail = (situation, { id = sentId, lost = null } = {}) => answer(failed(args), id, withNews(lost, NOTICES[situation]), true);
             try {
                 return await run(args, { sandboxId, fail });
             } catch (err) {
@@ -107,9 +113,9 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
 
     // What the demo server did not do. "All in use" and "can't open" leave no sandbox to name; for
     // the others it is the one the answer named, else the one that was passed in.
-    function failedReply({ situation, sandboxId, replaced }, fail) {
-        if (situation === 'all_in_use' || situation === 'cannot_open') return fail(situation, { id: null, replaced });
-        return fail(situation, { id: sandboxId ?? undefined, replaced });
+    function failedReply({ situation, sandboxId, lost }, fail) {
+        if (situation === 'all_in_use' || situation === 'cannot_open') return fail(situation, { id: null, lost });
+        return fail(situation, { id: sandboxId ?? undefined, lost });
     }
 
     register('demo_put_object', {
@@ -134,7 +140,7 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
             const reply = await demoStorage.save({ name, bytes, contentType, sandboxId });
             if (reply.situation !== 'done') return failedReply(reply, fail);
             const fields = { saved: true, name: reply.name, size: reply.size, content_type: reply.contentType };
-            return answer(fields, reply.sandboxId, reply.replaced ? NOTICES.ended_when_saved : null);
+            return answer(fields, reply.sandboxId, reply.lost && withNews(reply.lost, SAVED_IN_NEW_ONE));
         },
     });
 
@@ -145,12 +151,10 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
         annotations: READ_ONLY_OPEN,
         failed: () => ({ files: [], more: false }),
         async run(_args, { sandboxId, fail }) {
-            if (sandboxId === null) return answer({ files: [], more: false }, null, NOTICES.no_sandbox_yet);
+            if (sandboxId === null) return answer({ files: [], more: false }, null, NOTICES.no_sandbox_id);
             const reply = await demoStorage.list({ sandboxId });
             if (reply.situation !== 'done') return failedReply(reply, fail);
-            // Files in a new sandbox are from another call that opened it, so it is not called empty.
-            const notice = reply.replaced ? (reply.files.length ? ENDED : NOTICES.ended) : null;
-            return answer({ files: reply.files, more: reply.more }, reply.sandboxId, notice);
+            return answer({ files: reply.files, more: reply.more }, reply.sandboxId, reply.lost && withNews(reply.lost, NEW_ONE));
         },
     });
 
@@ -162,16 +166,16 @@ module.exports = function registerDemoObjects(server, { demoStorage, logFailure 
         failed: ({ name }) => ({ found: false, name: name.slice(0, MAX_NAME_SHOWN) }),
         async run({ name }, { sandboxId, fail }) {
             if (!isUsableName(name)) return fail('bad_name');
-            if (sandboxId === null) return answer({ found: false, name }, null, NOTICES.no_sandbox_yet);
+            if (sandboxId === null) return answer({ found: false, name }, null, NOTICES.no_sandbox_id);
             const reply = await demoStorage.read({ name, sandboxId });
             if (reply.situation !== 'done') return failedReply(reply, fail);
-            if (!reply.found) return answer({ found: false, name }, reply.sandboxId, reply.replaced ? NOTICES.ended : NOTICES.file_not_found);
+            const newOne = reply.lost && NEW_ONE;
+            if (!reply.found) return answer({ found: false, name }, reply.sandboxId, withNews(reply.lost, newOne ?? NOTICES.file_not_found));
             const about = { found: true, name, size: reply.size, content_type: reply.contentType };
-            const ended = reply.replaced ? ENDED : null;
             const { encoding, content } = encodeContent(reply.bytes);
-            const whole = answer({ ...about, encoding, content }, reply.sandboxId, ended);
+            const whole = answer({ ...about, encoding, content }, reply.sandboxId, withNews(reply.lost, newOne));
             if (whole.content[0].text.length <= MAX_ANSWER_CHARACTERS) return whole;
-            return answer({ ...about, encoding }, reply.sandboxId, failureNotice('too_long_to_show', reply.replaced));
+            return answer({ ...about, encoding }, reply.sandboxId, withNews(reply.lost, newOne, NOTICES.too_long_to_show));
         },
     });
 };
