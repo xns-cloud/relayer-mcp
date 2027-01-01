@@ -1,0 +1,304 @@
+'use strict';
+
+const crypto = require('crypto');
+const { createApp } = require('../../hosted/app');
+const { loadConfig } = require('../../hosted/config');
+const { createDemoStorage } = require('../../hosted/demoStorage');
+const registerDemoObjects = require('../../hosted/tools/demoObjects');
+const { testConfig } = require('./helpers');
+const { wire, startFakeDemoServer, answerFromWire, createKeepingAnswers } = require('./fakeDemoServer');
+
+const { A, B, unusable: UNUSABLE } = wire.sandboxId;
+const LASTING = 'This sandbox is temporary: its files are deleted when it ends. For storage that lasts, start at https://xns.tech/start?ref=claude-connector';
+const ENDED = 'That sandbox has ended and its files are gone.';
+const ENDED_EMPTY = `${ENDED} A new, empty one is open.`;
+const ENDED_SAVED = `${ENDED} This file is saved in a new one.`;
+const TOO_LARGE = 'That file is too large to try here. The limit is 256 KB a file.';
+const ALL_IN_USE = 'All the sandboxes are in use right now. Try again in a few minutes.';
+const CANNOT_OPEN = 'XNS can\'t open a sandbox right now. Try again later.';
+const UNREACHABLE = 'The sandbox server is not answering right now. Try again in a few minutes.';
+const MAX_BYTES = 262144;
+const MAX_ANSWER = 140000;
+const NO_CALLS_TO_VERIFY = { verifyAccessToken: async () => { throw new Error('no token is sent in these tests'); } };
+
+const running = [];
+afterEach(async () => {
+    while (running.length) await running.pop().close();
+});
+
+/** The connector over a fake demo server that answers with `answer`. */
+async function start({ answer = answerFromWire, config = {}, now } = {}) {
+    const demo = await startFakeDemoServer(answer);
+    running.push(demo);
+    const fetched = [];
+    const log = [];
+    const diagnostics = [];
+    const fullConfig = testConfig({ demoAppUrl: demo.url, ...config });
+    const app = createApp({
+        config: fullConfig,
+        verifier: NO_CALLS_TO_VERIFY,
+        logWrite: (line) => log.push(line),
+        diagnosticWrite: (line) => diagnostics.push(line),
+        fetchImpl: (url, init) => { fetched.push(String(url)); return fetch(url, init); },
+        now,
+    });
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    running.push({ close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) });
+
+    const post = (body) => fetch(`http://127.0.0.1:${server.address().port}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify(body),
+    });
+    async function callRaw(name, args) {
+        const res = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+        expect(res.status).toBe(200);
+        const { result } = await res.json();
+        return { isError: result.isError === true, text: result.content[0].text };
+    }
+    async function call(name, args) {
+        const { isError, text } = await callRaw(name, args);
+        expect(text).toMatch(/^\{[^]*\}$/);
+        return { isError, answer: JSON.parse(text) };
+    }
+    return { call, callRaw, post, demo, fetched, log, diagnostics, secret: fullConfig.demoChatSecret };
+}
+
+describe('the sandbox tools', () => {
+    test('with no sign-in a file is saved, listed and read back, with one request to the demo server each', async () => {
+        const { call, demo, fetched, secret } = await start();
+
+        expect(await call('demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' })).toEqual({
+            isError: false,
+            answer: { saved: true, name: 'notes/plan.md', size: 7, content_type: 'text/plain', sandbox_id: A, lasting_storage: LASTING },
+        });
+        expect(await call('demo_list_objects', { sandbox_id: A })).toEqual({
+            isError: false,
+            answer: { files: [{ name: 'notes/plan.md', size: 7 }], more: false, sandbox_id: A, lasting_storage: LASTING },
+        });
+        expect(await call('demo_get_object', { name: 'notes/plan.md', sandbox_id: A })).toEqual({
+            isError: false,
+            answer: { found: true, name: 'notes/plan.md', size: 7, content_type: 'text/plain', encoding: 'text', content: '# Plan\n', sandbox_id: A, lasting_storage: LASTING },
+        });
+
+        expect(demo.requests.map((request) => `${request.method} ${request.path}`)).toEqual([`PUT ${wire.path}`, `GET ${wire.path}`, `GET ${wire.path}`]);
+        expect(demo.requests.map((request) => request.secret)).toEqual([secret, secret, secret]);
+        expect(fetched).toHaveLength(3);
+        for (const url of fetched) expect(new URL(url).origin).toBe(demo.url);
+    });
+
+    test('a file of 262,144 bytes is saved as text and as base64; one byte more sends nothing; a larger request gets 413', async () => {
+        const { call, post, demo } = await start({ answer: createKeepingAnswers() });
+        const quotes = '"'.repeat(MAX_BYTES);
+        const asText = await call('demo_put_object', { name: 'quotes.txt', content: quotes });
+        expect(asText.answer).toMatchObject({ saved: true, size: MAX_BYTES });
+        expect(demo.requests[0].body.equals(Buffer.from(quotes))).toBe(true);
+        const bytes = crypto.randomBytes(MAX_BYTES);
+        const asBase64 = await call('demo_put_object', { name: 'bytes.bin', content: bytes.toString('base64'), encoding: 'base64' });
+        expect(asBase64.answer).toMatchObject({ saved: true, size: MAX_BYTES, content_type: 'application/octet-stream' });
+        expect(demo.requests[1].body.equals(bytes)).toBe(true);
+
+        for (const args of [{ content: 'x'.repeat(MAX_BYTES + 1) }, { content: crypto.randomBytes(MAX_BYTES + 1).toString('base64'), encoding: 'base64' }]) {
+            const over = await call('demo_put_object', { name: 'over.bin', sandbox_id: A, ...args });
+            expect(over.isError).toBe(true);
+            expect(over.answer).toMatchObject({ saved: false, sandbox_id: A, lasting_storage: LASTING, notice: TOO_LARGE });
+        }
+        const res = await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'demo_put_object', arguments: { name: 'big.txt', content: 'x'.repeat(1.1 * 1024 * 1024) } } });
+        expect(res.status).toBe(413);
+        expect(await res.json()).toEqual({ jsonrpc: '2.0', error: { code: -32700, message: TOO_LARGE }, id: null });
+        expect(demo.requests).toHaveLength(2);
+    });
+
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+    test.each([
+        ['text with a byte-order mark', { content: '\ufeff# Plan\n' }, Buffer.from('\ufeff# Plan\n'), { encoding: 'text', content: '\ufeff# Plan\n', size: 10 }],
+        ['JSON', { content: '{"a":[1,2]}\n', content_type: 'application/json' }, Buffer.from('{"a":[1,2]}\n'), { encoding: 'text', content: '{"a":[1,2]}\n', size: 12, content_type: 'application/json' }],
+        ['a picture', { content: PNG.toString('base64'), encoding: 'base64', content_type: 'image/png' }, PNG, { encoding: 'base64', content: PNG.toString('base64'), size: PNG.length, content_type: 'image/png' }],
+        ['an empty file', { content: '' }, Buffer.alloc(0), { encoding: 'text', content: '', size: 0 }],
+    ])('%s comes back with the same bytes', async (_, file, bytes, expected) => {
+        const { call, demo } = await start({ answer: createKeepingAnswers() });
+        const saved = await call('demo_put_object', { name: 'file', ...file });
+        expect(saved.answer).toMatchObject({ saved: true, size: bytes.length });
+        expect(demo.requests[0].body.equals(bytes)).toBe(true);
+        const read = await call('demo_get_object', { name: 'file', sandbox_id: saved.answer.sandbox_id });
+        expect(read.isError).toBe(false);
+        expect(read.answer).toMatchObject({ found: true, ...expected });
+    });
+
+    const BAD_NAME = 'Use a plain file name or path, such as notes/plan.md.';
+    const BAD_TYPE = 'Use a content type such as text/plain or image/png.';
+    const BAD_CONTENT = 'That content is not valid base64. Send it again, or send it as text.';
+
+    test.each([
+        ['an empty name', { name: '' }, BAD_NAME],
+        ['a name with an empty part', { name: 'a//b' }, BAD_NAME],
+        ['a name that climbs', { name: '../x' }, BAD_NAME],
+        ['a name with a line feed', { name: 'a\nb' }, BAD_NAME],
+        ['a name of 513 bytes', { name: 'é'.repeat(256) + 'a' }, BAD_NAME],
+        ['a name with half a surrogate pair', { name: 'a\ud83d.txt' }, BAD_NAME],
+        ['a type with no subtype', { content_type: 'text' }, BAD_TYPE],
+        ['a type cut short', { content_type: 'text/plain…' }, BAD_TYPE],
+        ['a type with a line feed', { content_type: 'text/plain\n' }, BAD_TYPE],
+        ['content that is not base64', { content: 'abc$', encoding: 'base64' }, BAD_CONTENT],
+    ])('%s is refused here and nothing is sent', async (_, args, notice) => {
+        const { call, demo } = await start({ answer: createKeepingAnswers() });
+        const put = await call('demo_put_object', { name: 'a.txt', content: 'a', ...args });
+        expect(put.isError).toBe(true);
+        expect(put.answer).toMatchObject({ saved: false, sandbox_id: null, lasting_storage: LASTING, notice });
+        if (notice === BAD_NAME) {
+            const get = await call('demo_get_object', { name: args.name, sandbox_id: A });
+            expect(get.isError).toBe(true);
+            expect(get.answer).toMatchObject({ found: false, sandbox_id: A, notice });
+        }
+        expect(demo.requests).toEqual([]);
+    });
+
+    test.each([[{}], [{ sandbox_id: '' }]])('a list and a read with no sandbox yet (%j) open none', async (id) => {
+        const { call, demo } = await start({ answer: createKeepingAnswers() });
+        const notice = 'No sandbox is open yet. Saving a file opens one.';
+        expect(await call('demo_list_objects', id)).toEqual({
+            isError: false, answer: { files: [], more: false, sandbox_id: null, lasting_storage: LASTING, notice },
+        });
+        expect(await call('demo_get_object', { name: 'notes/plan.md', ...id })).toEqual({
+            isError: false, answer: { found: false, name: 'notes/plan.md', sandbox_id: null, lasting_storage: LASTING, notice },
+        });
+        expect(demo.requests).toEqual([]);
+    });
+
+    const { allInUse, allInUseAfterItEnded, internal } = wire.exchanges;
+    const html = { 'Content-Type': 'text/html' };
+
+    test.each([
+        ['every sandbox is taken', allInUse.response, ALL_IN_USE, null],
+        ['every sandbox is taken and the old one ended', allInUseAfterItEnded.response, `${ENDED} ${ALL_IN_USE}`, null],
+        ['a 429 with no code', { status: 429, body: 'Too Many Requests', headers: html }, UNREACHABLE, B],
+        ['a proxy\'s 502 page', { status: 502, body: '<html><h1>Bad Gateway</h1></html>', headers: html }, UNREACHABLE, B],
+        ['a redirect', { status: 302, body: '', headers: { Location: '/elsewhere' } }, UNREACHABLE, B],
+        ['a 500 that names the sandbox it opened', internal.response, UNREACHABLE, A],
+        ['a 200 that is not JSON', { status: 200, body: '<html></html>', headers: html }, UNREACHABLE, B],
+    ])('%s gets its own plain answer from every tool', async (_, response, notice, sandboxId) => {
+        const { call, demo } = await start({ answer: () => response });
+        const failures = [
+            ['demo_put_object', { name: 'notes/plan.md', content: '# Plan\n' }, { saved: false }],
+            ['demo_list_objects', {}, { files: [], more: false }],
+            ['demo_get_object', { name: 'notes/plan.md' }, { found: false }],
+        ];
+        for (const [tool, args, fields] of failures) {
+            const { isError, answer } = await call(tool, { ...args, sandbox_id: B });
+            expect({ tool, isError, answer }).toMatchObject({ tool, isError: true, answer: { ...fields, sandbox_id: sandboxId, lasting_storage: LASTING, notice } });
+        }
+        expect(demo.requests).toHaveLength(3);
+    });
+
+    test('no answer for 10 seconds is an answer too', async () => {
+        jest.useFakeTimers();
+        try {
+            const handlers = {};
+            let sent = 0;
+            const never = (_url, { signal }) => new Promise((_resolve, reject) => {
+                sent += 1;
+                signal.addEventListener('abort', () => reject(signal.reason));
+            });
+            const demoStorage = createDemoStorage({ appUrl: 'https://demo.example.test', secret: 's'.repeat(32), fetchImpl: never });
+            registerDemoObjects({ registerTool: (name, _config, handler) => { handlers[name] = handler; } }, { demoStorage });
+            let result = null;
+            const done = handlers.demo_put_object({ name: 'a.txt', content: 'a', encoding: 'text', sandbox_id: A }).then((value) => { result = value; });
+            await jest.advanceTimersByTimeAsync(9999);
+            expect({ sent, result }).toEqual({ sent: 1, result: null });
+            await jest.advanceTimersByTimeAsync(1);
+            await done;
+            expect(result.isError).toBe(true);
+            expect(JSON.parse(result.content[0].text)).toMatchObject({ saved: false, sandbox_id: A, notice: UNREACHABLE });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('a file is shown while the whole answer is 140,000 characters or less, and is only described past that', async () => {
+        const { callRaw, call } = await start({ answer: createKeepingAnswers() });
+        const answerWith = (content, size) => JSON.stringify({
+            found: true, name: 'long.txt', size, content_type: 'text/plain', encoding: 'text', content, sandbox_id: A, lasting_storage: LASTING,
+        }, null, 2);
+        // Every character of the text is one the answer writes as two, so the file is far shorter than its answer.
+        const room = MAX_ANSWER - answerWith('', 10000).length;
+        const fits = '"'.repeat(Math.floor(room / 2)) + 'a'.repeat(room % 2);
+        const { answer: { sandbox_id: id } } = await call('demo_put_object', { name: 'long.txt', content: fits });
+        const shown = await callRaw('demo_get_object', { name: 'long.txt', sandbox_id: id });
+        expect(shown.text).toHaveLength(MAX_ANSWER);
+        expect(JSON.parse(shown.text).content).toBe(fits);
+
+        await call('demo_put_object', { name: 'long.txt', content: `${fits}a`, sandbox_id: id });
+        expect(await call('demo_get_object', { name: 'long.txt', sandbox_id: id })).toEqual({
+            isError: false,
+            answer: {
+                found: true, name: 'long.txt', size: fits.length + 1, content_type: 'text/plain', encoding: 'text', sandbox_id: id, lasting_storage: LASTING,
+                notice: 'This file is saved, but it is too long to show here.',
+            },
+        });
+    });
+
+    const fakeSecret = () => crypto.randomBytes(24).toString('base64url');
+    const withLineBreak = `${fakeSecret()}\n${fakeSecret()}`;
+    const { secretRefused } = wire.exchanges;
+
+    test.each([
+        ['the connector has no secret', () => loadConfig({}).demoChatSecret, allInUse.response, 'secret_missing', 0],
+        ['the connector\'s secret has a line break inside', () => loadConfig({ DEMO_CHAT_SECRET: withLineBreak }).demoChatSecret, allInUse.response, 'secret_missing', 0],
+        ['the demo server refuses the secret', fakeSecret, secretRefused.response, 'secret_refused', 1],
+        ['the demo server has no chat path', fakeSecret, { status: 401, body: { code: 'demo_session_expired' } }, 'no_chat_path', 1],
+        ['the demo server counts the connector as one visitor', fakeSecret, { status: 429, body: { code: 'demo_network_busy' } }, 'network_busy', 1],
+    ])('when %s, every tool says so, and the log gives the reason once and nothing of the person\'s', async (_, secretOf, response, reason, sentPerCall) => {
+        const demoChatSecret = secretOf();
+        let clock = Date.UTC(2027, 0, 4);
+        const { call, demo, log, diagnostics } = await start({ answer: () => response, config: { demoChatSecret }, now: () => clock });
+        // A start without a usable secret is logged by the setting's name.
+        expect(diagnostics.map((line) => JSON.parse(line).setting)).toEqual(reason === 'secret_missing' ? ['DEMO_CHAT_SECRET'] : []);
+        const calls = [
+            ['demo_put_object', { name: 'private-name.txt', content: 'private-words' }],
+            ['demo_list_objects', {}],
+            ['demo_get_object', { name: 'private-name.txt' }],
+        ];
+        for (const [tool, args] of calls) {
+            const { isError, answer } = await call(tool, { ...args, sandbox_id: A });
+            expect({ tool, isError, answer }).toMatchObject({ tool, isError: true, answer: { sandbox_id: null, lasting_storage: LASTING, notice: CANNOT_OPEN } });
+        }
+        expect(demo.requests).toHaveLength(calls.length * sentPerCall);
+        const refusals = () => diagnostics.filter((line) => line.includes('sandbox_cannot_open'));
+        expect(refusals()).toEqual([expect.stringMatching(new RegExp(`^\\{"time":"[^"]+","event":"sandbox_cannot_open","reason":"${reason}"\\}$`))]);
+        clock += 60 * 1000;
+        await call('demo_list_objects', { sandbox_id: A });
+        expect(refusals()).toHaveLength(2);
+
+        const everything = [...log, ...diagnostics].join('\n');
+        const secrets = [demoChatSecret, ...withLineBreak.split('\n')].filter(Boolean);
+        for (const text of [...secrets, 'private-name', 'private-words', A]) expect(everything).not.toContain(text);
+    });
+
+    const SHORTENED = `${A.slice(0, 12)}…`;
+    const QUOTED = `\u201c${A}\u201d`;
+    const BROKEN = `${A.slice(0, 12)}\n${A.slice(12)}`;
+    const LONG = 'A'.repeat(20 * 1024);
+
+    test.each([
+        ['cut short', SHORTENED], ['in curly quotes', QUOTED], ['with a line feed inside', BROKEN], ['of 20 KB', LONG],
+    ])('a sandbox id %s opens a new sandbox and says so, and the next call uses the new id', async (_, badId) => {
+        const { call, demo } = await start({ answer: createKeepingAnswers() });
+        const read = await call('demo_get_object', { name: 'a.txt', sandbox_id: badId });
+        const listed = await call('demo_list_objects', { sandbox_id: badId });
+        const saved = await call('demo_put_object', { name: 'a.txt', content: 'a', sandbox_id: badId });
+        expect(demo.requests.map((request) => request.sandbox)).toEqual([UNUSABLE, UNUSABLE, UNUSABLE]);
+        expect([read, listed, saved].map(({ isError, answer }) => [isError, answer.notice])).toEqual([[false, ENDED_EMPTY], [false, ENDED_EMPTY], [false, ENDED_SAVED]]);
+        expect(read.answer.found).toBe(false);
+        expect(listed.answer.files).toEqual([]);
+        expect(saved.answer.saved).toBe(true);
+
+        const id = saved.answer.sandbox_id;
+        expect(id).toMatch(new RegExp(wire.sandboxId.pattern));
+        const next = await call('demo_get_object', { name: 'a.txt', sandbox_id: id });
+        expect(next.answer).toMatchObject({ found: true, content: 'a', sandbox_id: id });
+        const withLineFeed = await call('demo_get_object', { name: 'a.txt', sandbox_id: `${id}\n` });
+        expect(demo.requests.at(-1).sandbox).toBe(id);
+        expect(withLineFeed.answer).toEqual(next.answer);
+    });
+});

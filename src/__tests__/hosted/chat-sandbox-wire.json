@@ -1,0 +1,82 @@
+{
+  "about": "What the connector sends to the demo server's chat path and what comes back. The same file is in both repos' tests. Every sandbox id here is an example: A is the open sandbox, B the one that replaced an ended A. A real answer differs from these only in its ids.",
+  "path": "/api/v1/chat-sandbox/files",
+  "requestHeaders": {
+    "secret": "X-Demo-Chat-Secret",
+    "sandbox": "X-Sandbox-Id",
+    "type": "Content-Type, on a save only: the type to store, exactly as sent"
+  },
+  "responseHeaders": {
+    "always": { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+    "never": ["Set-Cookie", "Location"]
+  },
+  "sandboxId": {
+    "pattern": "^sbx_[A-Za-z0-9_-]{32}$",
+    "A": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "B": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "unusable": "malformed"
+  },
+  "limits": { "bodyBytes": 262144, "listedFiles": 500, "sandboxBytes": 8388608 },
+  "fields": {
+    "replaced": "true when the id that was sent had ended or was never ours, so sandbox_id is a new, empty sandbox",
+    "onARefusal": "code always; sandbox_id and replaced as soon as they are known; a reader takes a missing replaced as false and a missing sandbox_id as none"
+  },
+  "exchanges": {
+    "firstSave": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": null, "bodyBase64": "IyBQbGFuCg==" },
+      "response": { "status": 200, "body": { "saved": true, "name": "notes/plan.md", "size": 7, "content_type": "text/plain", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "list": {
+      "request": { "method": "GET", "name": null, "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "response": { "status": 200, "body": { "files": [{ "name": "notes/plan.md", "size": 7 }], "more": false, "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "read": {
+      "request": { "method": "GET", "name": "notes/plan.md", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "response": { "status": 200, "body": { "found": true, "name": "notes/plan.md", "size": 7, "content_type": "text/plain", "content_base64": "IyBQbGFuCg==", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "readMissing": {
+      "request": { "method": "GET", "name": "missing.md", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "response": { "status": 200, "body": { "found": false, "name": "missing.md", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "saveNameTaken": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bodyBase64": "IyBQbGFuCg==" },
+      "response": { "status": 409, "body": { "code": "name_taken", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "saveWhenFull": {
+      "request": { "method": "PUT", "name": "one-more.txt", "contentType": "text/plain", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bodyBase64": "MQ==" },
+      "response": { "status": 409, "body": { "code": "sandbox_full", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "readAfterItEnded": {
+      "request": { "method": "GET", "name": "notes/plan.md", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "response": { "status": 200, "body": { "found": false, "name": "notes/plan.md", "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true } }
+    },
+    "saveAfterItEnded": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bodyBase64": "IyBQbGFuCg==" },
+      "response": { "status": 200, "body": { "saved": true, "name": "notes/plan.md", "size": 7, "content_type": "text/plain", "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true } }
+    },
+    "unusableId": {
+      "request": { "method": "GET", "name": null, "sandbox": "malformed" },
+      "response": { "status": 200, "body": { "files": [], "more": false, "sandbox_id": "sbx_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "replaced": true } }
+    },
+    "allInUse": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": null, "bodyBase64": "IyBQbGFuCg==" },
+      "response": { "status": 429, "body": { "code": "demo_busy", "replaced": false } }
+    },
+    "allInUseAfterItEnded": {
+      "request": { "method": "GET", "name": null, "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "response": { "status": 429, "body": { "code": "demo_busy", "replaced": true } }
+    },
+    "secretRefused": {
+      "request": { "method": "GET", "name": null, "sandbox": null, "secret": "missing, wrong, or none set on the demo server" },
+      "response": { "status": 403, "body": { "code": "chat_secret_refused" } }
+    },
+    "badRequest": {
+      "request": { "method": "PUT", "name": "", "contentType": "text/plain", "sandbox": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bodyBase64": "" },
+      "response": { "status": 400, "body": { "code": "bad_request", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    },
+    "internal": {
+      "request": { "method": "PUT", "name": "notes/plan.md", "contentType": "text/plain", "sandbox": null, "bodyBase64": "IyBQbGFuCg==", "when": "the sandbox opened and the first write then failed" },
+      "response": { "status": 500, "body": { "code": "internal", "sandbox_id": "sbx_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "replaced": false } }
+    }
+  }
+}

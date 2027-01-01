@@ -1,0 +1,141 @@
+'use strict';
+
+const { readBodyCapped } = require('./boundedBody');
+
+// The sandbox lives on the demo server; this is the connector's one way to it. Nothing is kept
+// here between calls: the sandbox id comes in with each call and goes back with each answer.
+const FILES_PATH = '/api/v1/chat-sandbox/files';
+const TIMEOUT_MS = 10 * 1000;
+// A file of 256 KB is about 342 KB as base64, and 500 long names stay under this too.
+const MAX_REPLY_BYTES = 1024 * 1024;
+const USABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+// Sent in place of an id a header can't carry. The demo server knows no such id, so it opens a new
+// sandbox, as it does for any id it does not know. Without this, fetch throws on the id, and the
+// same id fails again on every later call.
+const UNUSABLE_ID = 'malformed';
+const LOG_EVERY_MS = 60 * 1000;
+
+const isText = (value) => typeof value === 'string';
+const isSize = (value) => Number.isSafeInteger(value) && value >= 0;
+const isListed = (file) => file !== null && typeof file === 'object' && isText(file.name) && isSize(file.size);
+
+// What each call needs from a 200 answer. Anything else counts as no answer.
+const READERS = {
+    save: (body) => body.saved === true && isText(body.name) && isSize(body.size) && isText(body.content_type)
+        && { name: body.name, size: body.size, contentType: body.content_type },
+    list: (body) => Array.isArray(body.files) && body.files.every(isListed)
+        && { files: body.files.map(({ name, size }) => ({ name, size })), more: body.more === true },
+    read: (body) => {
+        if (body.found === false) return { found: false };
+        return body.found === true && isSize(body.size) && isText(body.content_type) && isText(body.content_base64)
+            && { found: true, size: body.size, contentType: body.content_type, bytes: Buffer.from(body.content_base64, 'base64') };
+    },
+};
+
+function parseObject(text) {
+    try {
+        const value = JSON.parse(text);
+        return value !== null && typeof value === 'object' ? value : {};
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * Two kinds of log line, for whoever watches the service: the sandbox can't be opened, with the
+ * reason, at most once a minute; and the first time it works after a start or after that.
+ */
+function createStateLog({ logEvent, now }) {
+    let open = false;
+    let loggedAt = -Infinity;
+    return {
+        cannotOpen(reason) {
+            open = false;
+            if (now() - loggedAt < LOG_EVERY_MS) return;
+            loggedAt = now();
+            logEvent('sandbox_cannot_open', { reason });
+        },
+        opened() {
+            if (open) return;
+            open = true;
+            logEvent('sandbox_open');
+        },
+    };
+}
+
+/**
+ * Saves, lists and reads files in a person's sandbox: one request to the demo server per call, no
+ * redirect, 10 seconds. Every call resolves, whatever goes wrong, to
+ * { situation, sandboxId, replaced, ...what the call returns }. The situation is `done`,
+ * `name_taken`, `sandbox_full`, `all_in_use`, `cannot_open` or `unreachable`. `sandboxId` is the one
+ * the demo server named, or null. `replaced` is true when the id that was sent had ended, so
+ * `sandboxId` is a new sandbox.
+ *
+ * @param {object} options
+ * @param {string} options.appUrl       the demo server's origin
+ * @param {string} [options.secret]     what the demo server knows this connector by; none means no sandbox can be opened
+ * @param {typeof fetch} [options.fetchImpl]
+ * @param {() => number} [options.now]
+ * @param {(event:string, fields?:object) => void} [options.logEvent]
+ * @param {(event:string, err:Error) => void} [options.logFailure]
+ */
+function createDemoStorage({ appUrl, secret, fetchImpl = fetch, now = Date.now, logEvent = () => {}, logFailure = () => {} }) {
+    const state = createStateLog({ logEvent, now });
+
+    async function send({ method, name, sandboxId, contentType, body }) {
+        const url = new URL(FILES_PATH, appUrl);
+        if (name !== undefined) url.search = `?name=${encodeURIComponent(name)}`;
+        const headers = { 'X-Demo-Chat-Secret': secret };
+        if (sandboxId) headers['X-Sandbox-Id'] = USABLE_ID.test(sandboxId) ? sandboxId : UNUSABLE_ID;
+        if (contentType !== undefined) headers['Content-Type'] = contentType;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+        try {
+            const res = await fetchImpl(url.href, { method, headers, body, redirect: 'manual', signal: controller.signal });
+            return { status: res.status, body: parseObject(await readBodyCapped(res, MAX_REPLY_BYTES)) };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function cannotOpen(reason, replaced = false) {
+        state.cannotOpen(reason);
+        return { situation: 'cannot_open', sandboxId: null, replaced };
+    }
+
+    function unreachable(why, known = { sandboxId: null, replaced: false }) {
+        logFailure('sandbox_unreachable', new Error(why));
+        return { situation: 'unreachable', ...known };
+    }
+
+    async function ask(action, request) {
+        if (!secret) return cannotOpen('secret_missing');
+        let reply;
+        try {
+            reply = await send(request);
+        } catch (err) {
+            // Only what kind of failure it was: a message can quote a header or an address.
+            return unreachable([err.cause?.code, err.name].find(isText));
+        }
+        const { status, body } = reply;
+        const known = { sandboxId: isText(body.sandbox_id) && USABLE_ID.test(body.sandbox_id) ? body.sandbox_id : null, replaced: body.replaced === true };
+        if (status === 403) return cannotOpen('secret_refused', known.replaced);
+        // The demo server answers 401 when it has no chat path and takes this for a website visitor.
+        if (status === 401) return cannotOpen('no_chat_path', known.replaced);
+        if (status === 429 && body.code === 'demo_network_busy') return cannotOpen('network_busy', known.replaced);
+        if (status === 429 && body.code === 'demo_busy') return { situation: 'all_in_use', sandboxId: null, replaced: known.replaced };
+        if (status === 409 && action === 'save' && (body.code === 'name_taken' || body.code === 'sandbox_full')) return { situation: body.code, ...known };
+        const result = status === 200 && known.sandboxId !== null && READERS[action](body);
+        if (!result) return unreachable(`status ${status}`, known);
+        state.opened();
+        return { situation: 'done', ...known, ...result };
+    }
+
+    return {
+        save: ({ name, bytes, contentType, sandboxId }) => ask('save', { method: 'PUT', name, sandboxId, contentType, body: bytes }),
+        list: ({ sandboxId }) => ask('list', { method: 'GET', sandboxId }),
+        read: ({ name, sandboxId }) => ask('read', { method: 'GET', name, sandboxId }),
+    };
+}
+
+module.exports = { createDemoStorage };

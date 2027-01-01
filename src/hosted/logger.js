@@ -84,4 +84,20 @@ function createDiagnosticLogger(write = (line) => process.stderr.write(`${line}\
     };
 }
 
-module.exports = { createRequestLogger, createDiagnosticLogger, redact, hashSub, methodLabel };
+/**
+ * One JSON line for something worth watching that is not an error: the time, the event, then the
+ * fields given. Callers pass fixed words only, never anything a caller sent.
+ *
+ * @param {(line:string) => void} write
+ */
+function createEventLogger(write = (line) => process.stderr.write(`${line}\n`)) {
+    return function logEvent(event, fields = {}) {
+        try {
+            write(JSON.stringify({ time: new Date().toISOString(), event, ...fields }));
+        } catch {
+            // Logging must never turn a handled failure into a new one.
+        }
+    };
+}
+
+module.exports = { createRequestLogger, createDiagnosticLogger, createEventLogger, redact, hashSub, methodLabel };
