@@ -63,8 +63,10 @@ const GET_STARTED_PROMPT = 'Show me the XNS welcome page and help me get set up.
 // the proxy's address, so a per-address limit belongs at the proxy.
 // A new person makes about 11 requests: 7 to connect, the welcome page and 3 sandbox calls. Ten
 // people at the same moment fit twice over.
+// The refill is above the 50 a second the proxy lets one address send, so one address alone can't
+// hold the budget empty for everyone else.
 const ANONYMOUS_BURST = 240;
-const ANONYMOUS_PER_SECOND = 40;
+const ANONYMOUS_PER_SECOND = 60;
 
 function createAnonymousBudget({ burst = ANONYMOUS_BURST, perSecond = ANONYMOUS_PER_SECOND, now = Date.now } = {}) {
     let available = burst;
@@ -217,13 +219,14 @@ function createApp({ config, verifier, logWrite, diagnosticWrite, fetchImpl, too
     // budget without one. Any other request needs a valid token; the refusal is the HTTP 401
     // itself, sent before the MCP server sees the message, which is what starts sign-in in the
     // client.
-    // DECISION: a request without a token that is not a POST goes on to the 405 below, which
-    // serves nothing. Clients open a GET stream right after starting a session, and a 401 there
-    // starts sign-in at connect instead of at the first tool that needs it.
+    // DECISION: a request that is not a POST goes on to the 405 below, which serves nothing, with or
+    // without a token. Clients open a GET stream right after starting a session, and a 401 there
+    // starts sign-in at connect instead of at the first tool that needs it. A client that still holds
+    // an expired token sends it there too.
     const takeAnonymous = createAnonymousBudget(anonymousBudget);
 
     async function requireAuthUnlessOpen(req, res, next) {
-        if (req.method !== 'POST') return req.headers.authorization ? requireAuth(req, res, next) : next();
+        if (req.method !== 'POST') return next();
         if (!isOpenRequest(req.body)) return requireAuth(req, res, next);
         const caller = await signedInCaller(req.headers.authorization);
         if (caller) {

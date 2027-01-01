@@ -4,6 +4,8 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 const { createApp } = require('../../hosted/app');
 const { createMessageSource, DEFAULT_FILE } = require('../../hosted/messages');
 const { createTokenVerifier } = require('../../hosted/tokenVerifier');
@@ -164,12 +166,15 @@ describe('hosted app', () => {
 
     // Clients open a GET stream right after starting a session. A 401 there would start sign-in
     // at connect, so it gets the same 405 a signed-in client gets, and nothing is served.
-    test('with no token a GET or DELETE gets 405 with no sign-in challenge, whatever it carries', async () => {
+    test('a GET or DELETE gets 405 with no sign-in challenge, whatever it carries and with any token or none', async () => {
+        const tokens = [undefined, signer.sign(), signer.sign({}, { expiresInSeconds: -60 }), 'garbage'];
         for (const method of ['GET', 'DELETE']) {
-            const res = await fetch(`${baseUrl}/mcp`, { method, headers: { Accept: 'text/event-stream' } });
-            expect(res.status).toBe(405);
-            expect(res.headers.get('allow')).toBe('POST');
-            expect(res.headers.get('www-authenticate')).toBeNull();
+            for (const token of tokens) {
+                const res = await fetch(`${baseUrl}/mcp`, { method, headers: { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+                expect(res.status).toBe(405);
+                expect(res.headers.get('allow')).toBe('POST');
+                expect(res.headers.get('www-authenticate')).toBeNull();
+            }
         }
         for (const body of [rpc('tools/list', {}), rpc('tools/call', { name: 'get_account_status', arguments: {} })]) {
             const answer = await getWithBody(`${baseUrl}/mcp`, body);
@@ -242,20 +247,22 @@ describe('hosted app', () => {
         });
         const own = createApp({ config, logWrite: () => {}, diagnosticWrite: () => {}, fetchImpl: fakeConsole, ...options, verifier });
         const listener = await new Promise((resolve) => { const l = own.listen(0, '127.0.0.1', () => resolve(l)); });
-        const send = (body, token) => fetch(`http://127.0.0.1:${listener.address().port}/mcp`, {
+        const address = `http://127.0.0.1:${listener.address().port}/mcp`;
+        const send = (body, token) => fetch(address, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             body,
         });
         try {
-            await run(send);
+            await run(send, address);
         } finally {
             await new Promise((resolve) => listener.close(resolve));
         }
     }
 
-    test('ten people connecting at the same moment all fit the shared budget, which ends at 240 requests', async () => {
-        await withApp({ anonymousBudget: { now: () => 1000 } }, async (send) => {
+    test('ten people connecting at the same moment all fit the shared budget, which ends at 240 requests and refills at 60 a second', async () => {
+        let clock = 1000;
+        await withApp({ anonymousBudget: { now: () => clock } }, async (send) => {
             const person = () => Promise.all(Array.from({ length: 11 }, () => send(rpc('tools/list', {}))));
             const people = await Promise.all(Array.from({ length: 10 }, person));
             expect(people.flat().map((res) => res.status)).toEqual(Array(110).fill(200));
@@ -264,6 +271,10 @@ describe('hosted app', () => {
             const over = await send(rpc('tools/list', {}));
             expect(over.status).toBe(429);
             expect(await over.json()).toEqual({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many requests without sign-in. Try again shortly.' }, id: null });
+            clock += 1000;
+            const next = [];
+            for (let i = 0; i < 61; i += 1) next.push((await send(rpc('ping', {}))).status);
+            expect(next).toEqual([...Array(60).fill(200), 429]);
         });
     }, 30000);
 
@@ -293,6 +304,52 @@ describe('hosted app', () => {
                 else expect(account.headers.get('www-authenticate')).toBeNull();
             });
         }
+    });
+
+    test('a client that still holds an expired sign-in connects and saves a file, and no sign-in page opens', async () => {
+        const { response } = wire.exchanges.firstSave;
+        const fakeDemo = async () => new Response(JSON.stringify(response.body), { status: response.status });
+        await withApp({ fetchImpl: fakeDemo }, async (_send, address) => {
+            const answers = [];
+            const signInPages = [];
+            // The client's own network: the connector's public name leads to the app here, and the
+            // identity provider's to its metadata, so a client that wants sign-in can start it.
+            const fetchHere = async (input, init) => {
+                const url = new URL(input);
+                if (url.origin === new URL(RESOURCE).origin) {
+                    const res = await fetch(new URL(url.pathname, address), init);
+                    if (url.pathname === '/mcp') answers.push(`${init.method} ${res.status}`);
+                    return res;
+                }
+                if (!url.pathname.includes('.well-known')) return new Response(null, { status: 404 });
+                return Response.json({
+                    issuer: ISSUER, authorization_endpoint: `${ISSUER}/auth`, token_endpoint: `${ISSUER}/token`,
+                    response_types_supported: ['code'], code_challenge_methods_supported: ['S256'],
+                });
+            };
+            const authProvider = {
+                redirectUrl: 'http://localhost:1234/callback',
+                clientMetadata: { redirect_uris: ['http://localhost:1234/callback'] },
+                clientInformation: () => ({ client_id: CLIENT_ID }),
+                tokens: () => ({ access_token: signer.sign({}, { expiresInSeconds: -60 }), token_type: 'Bearer' }),
+                saveTokens: () => {},
+                saveCodeVerifier: () => {},
+                codeVerifier: () => 'v',
+                redirectToAuthorization: (url) => { signInPages.push(url.pathname); },
+            };
+            const client = new Client({ name: 't', version: '1' });
+            try {
+                await client.connect(new StreamableHTTPClientTransport(new URL(RESOURCE), { authProvider, fetch: fetchHere }));
+                const saved = await client.callTool({ name: 'demo_put_object', arguments: { name: 'notes/plan.md', content: '# Plan\n' } });
+                expect(JSON.parse(saved.content[0].text).saved).toBe(true);
+                // The client opens its GET stream on its own, right after connecting.
+                while (!answers.some((answer) => answer.startsWith('GET'))) await new Promise((resolve) => { setTimeout(resolve, 20); });
+                await new Promise((resolve) => { setTimeout(resolve, 200); });
+                expect({ answers: answers.filter((answer) => answer.startsWith('GET')), signInPages }).toEqual({ answers: ['GET 405'], signInPages: [] });
+            } finally {
+                await client.close();
+            }
+        });
     });
 
     const SETUP_ACCOUNT = { id: 'a1', name: 'Primary Account', plan: { id: 'D2-PG-UNL', kind: 'twelve', usdPerTb: 12, secret: 'x' }, chargesThisMonthUsd: 0, suspended: false, freeTier: { consumedAt: null, enforcedAt: null }, apiKey: 'k' };

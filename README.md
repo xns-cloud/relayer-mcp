@@ -300,14 +300,15 @@ stops the open tools. A batch of messages always needs a token.
 
 Two things a client does while connecting are answered without a sign-in challenge, because a 401
 there makes the client ask for sign-in at connect or hide every tool: the `server/discover` message
-some clients send before `initialize`, and a GET or DELETE on the MCP path, which gets the same 405
-a signed-in client gets.
+some clients send before `initialize`, and a GET or DELETE on the MCP path, which gets a 405 with any
+token or none.
 
 The requests that pass without sign-in share one budget in each running server process (a burst of
-240, refilled at 40 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
+240, refilled at 60 a second). Past it they get HTTP 429 with `Retry-After`. Signed-in requests are
 never counted, and neither are requests refused with 401. Two processes behind one address each
 keep their own budget. A limit per caller address belongs at the proxy in front, which is the only
-place that sees those addresses.
+place that sees those addresses. Keep that limit under 60 a second, so one address can't use up the
+budget for everyone.
 
 The server instructions tell Claude to lead a new person through getting started: show the welcome
 page, offer to save a file in a sandbox, say why an account is needed, set the account up on the
