@@ -38,7 +38,7 @@ const RELAYER_OPTIONS = [
     {
         id: 'this_computer',
         where: 'The computer you are working on.',
-        needs: 'Mac, Windows or Linux, with Docker running. The page says what else each client needs.',
+        needs: 'Mac, Windows or Linux, with Docker running. The start page says what else each client needs.',
         fits: 'Trying XNS, or apps that run on the same machine.',
         setupTarget: 'local',
     },
