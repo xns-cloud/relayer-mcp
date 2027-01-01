@@ -191,6 +191,19 @@ describe('the sandbox tools', () => {
         expect(demo.requests).toHaveLength(3);
     });
 
+    test.each([
+        ['a name that is taken', 'saveNameTaken', 'This sandbox already has a file with that name, and it was left as it is. Choose another name.'],
+        ['a full sandbox', 'saveWhenFull', 'This sandbox is full: it holds 8 MB in all. Save a smaller file.'],
+    ])('a save in %s is not made, and the answer says why and names the open sandbox', async (_, exchange, notice) => {
+        const { request } = wire.exchanges[exchange];
+        const { call, demo } = await start();
+        const args = { name: request.name, content: Buffer.from(request.bodyBase64, 'base64').toString(), sandbox_id: request.sandbox };
+        expect(await call('demo_put_object', args)).toEqual({
+            isError: true, answer: { saved: false, name: request.name, sandbox_id: A, lasting_storage: LASTING, notice },
+        });
+        expect(demo.requests).toHaveLength(1);
+    });
+
     test('no answer for 10 seconds is an answer too', async () => {
         jest.useFakeTimers();
         try {
